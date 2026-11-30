@@ -348,6 +348,25 @@ async function sendPasswordReset({ fullName, to, token }) {
   return { url };
 }
 
+/** Generic notification email (title + plain lines, all HTML-escaped). */
+function notificationEmail({ subject, title, lines = [] }) {
+  const safe = (lines || []).filter(Boolean).map((l) => String(l));
+  return {
+    subject: String(subject || "OneOps notification").slice(0, 200),
+    html: emailShell({
+      title: escapeHtml(title || subject || ""),
+      bodyHtml: safe.map((l) => `<p style="margin:0 0 8px;color:#334155;font-size:15px;line-height:1.6">${escapeHtml(l)}</p>`).join(""),
+      footerNote: "You receive this because of your role in OneOps Data Warrior.",
+    }),
+    text: [title, "", ...safe, "", "— OneOps, AntarXpress"].join(String.fromCharCode(10)),
+  };
+}
+
+async function sendNotification({ to, subject, title, lines }) {
+  await sendMail({ to, ...notificationEmail({ subject, title, lines }) });
+  return true;
+}
+
 async function sendTestEmail(to) {
   const tpl = testEmail({ recipient: to });
   await sendMail({ to, ...tpl });
@@ -361,6 +380,7 @@ module.exports = {
   sendInvitation,
   sendPasswordReset,
   sendTestEmail,
+  sendNotification,
   resetTransporter,
   friendlySmtpError,
   smtpLog,

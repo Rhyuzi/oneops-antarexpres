@@ -4,15 +4,25 @@ import { Loader2, Shield, X } from 'lucide-vue-next'
 import {
   getFolderPermissions,
   putFolderPermissions,
+  setDeleteApproval,
   type PermissionRow,
   type RoleRow,
 } from '../../lib/storageApi'
 import LoadingButton from '../LoadingButton.vue'
+import DeleteRuleOptions from './DeleteRuleOptions.vue'
 import { t, type MessageKey } from '../../i18n'
 import { apiErrorMessage, localizeRoleDescription } from '../../i18n/systemMessages'
 import { useAsyncAction } from '../../composables/useAsyncAction'
 
-const props = defineProps<{ folderId: number; folderName: string }>()
+const props = defineProps<{
+  folderId: number
+  folderName: string
+  /** Delete approval rule of the folder (null inherit, 1 required, 0 not required). */
+  deleteApproval?: number | null
+  /** The parent folder's effective rule (what "inherit" means here). */
+  deleteInherited?: boolean
+}>()
+const deleteRule = ref<number | null>(props.deleteApproval ?? null)
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
 
 const roles = ref<RoleRow[]>([])
@@ -89,6 +99,9 @@ const saveAction = useAsyncAction(async (): Promise<void> => {
         return out
       })
     await putFolderPermissions(props.folderId, payload as never)
+    if (deleteRule.value !== (props.deleteApproval ?? null)) {
+      await setDeleteApproval('folder', props.folderId, deleteRule.value === null ? null : deleteRule.value === 1)
+    }
     emit('saved')
     emit('close')
   } catch (err) {
@@ -125,6 +138,10 @@ const saveAction = useAsyncAction(async (): Promise<void> => {
               {{ t('storage.permissionInfoBefore') }} <strong>{{ t('storage.permissionInfoSuper') }}</strong>
               {{ t('storage.permissionInfoAfter') }}
             </p>
+
+            <div class="mb-4">
+              <DeleteRuleOptions v-model="deleteRule" :inherited="Boolean(deleteInherited)" kind="folder" />
+            </div>
 
             <div class="overflow-x-auto rounded-xl border border-slate-200">
               <table class="w-full min-w-[720px] text-sm">

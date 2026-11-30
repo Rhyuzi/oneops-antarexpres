@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowUpDown,
+  ShieldAlert,
+  Inbox,
   CheckSquare,
   ChevronRight,
   FileArchive,
@@ -28,6 +30,8 @@ import FolderTree from '../components/storage/FolderTree.vue'
 import FileIcon from '../components/storage/FileIcon.vue'
 import FilePreviewModal from '../components/storage/FilePreviewModal.vue'
 import PermissionModal from '../components/storage/PermissionModal.vue'
+import DeleteRequestsPanel from '../components/storage/DeleteRequestsPanel.vue'
+import DeleteRuleDialog from '../components/storage/DeleteRuleDialog.vue'
 import ToastStack from '../components/storage/ToastStack.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import BulkFolderDialog from '../components/storage/BulkFolderDialog.vue'
@@ -66,6 +70,8 @@ import {
   selectionDownloadUrl,
   getDownloadUrl,
   bulkDelete,
+  listDeleteRequests,
+  listNotifications,
   updateFile,
   updateFolder,
   type StorageFile,
@@ -99,6 +105,54 @@ const searchInput = ref('')
 const dragOver = ref(false)
 const searchDebounce = ref<number>(0)
 const openMenuId = ref<string | null>(null)
+
+// -- Delete approval: queue panel, badge, rule dialog ------------------------------------
+const deleteRequestsOpen = ref(false)
+const approvalBadge = ref(0)
+/** Super Admin: pending requests; others: unread notifications (decisions on their requests). */
+async function refreshApprovalBadge(): Promise<void> {
+  try {
+    if (auth.isSuperAdmin) {
+      approvalBadge.value = (await listDeleteRequests('pending')).counts.pending
+    } else {
+      approvalBadge.value = (await listNotifications()).unread
+    }
+  } catch {
+    /* badge is optional (e.g. migration 017 not applied yet) */
+  }
+}
+let approvalTimer = 0
+const approvalListener = () => void refreshApprovalBadge()
+onMounted(() => {
+  void refreshApprovalBadge()
+  store.approvalListeners.add(approvalListener)
+  approvalTimer = window.setInterval(() => void refreshApprovalBadge(), 60000)
+})
+onBeforeUnmount(() => {
+  store.approvalListeners.delete(approvalListener)
+  window.clearInterval(approvalTimer)
+})
+async function onApprovalChanged(): Promise<void> {
+  await Promise.all([store.refreshFolders(), store.refreshFiles(), refreshApprovalBadge()])
+}
+interface RuleTarget { kind: 'folder' | 'file'; id: number; name: string; value: number | null; inherited: boolean }
+const ruleTarget = ref<RuleTarget | null>(null)
+/** Effective rule of a folder's parent (what "inherit" means for that folder). */
+const parentEffective = (parentId: number | null) => (parentId ? Boolean(store.state.folders.find((f) => f.id === parentId)?.delete_approval_effective) : false)
+function openFolderRule(f: StorageFolder): void {
+  closeAllMenus()
+  ruleTarget.value = { kind: 'folder', id: f.id, name: f.name, value: f.delete_approval ?? null, inherited: parentEffective(f.parent_id) }
+}
+function openFileRule(f: StorageFile): void {
+  closeAllMenus()
+  ruleTarget.value = { kind: 'file', id: f.id, name: f.file_name, value: f.delete_approval ?? null, inherited: Boolean(store.state.folders.find((x) => x.id === f.folder_id)?.delete_approval_effective) }
+}
+function onRuleSaved(): void {
+  store.toast('success', t('storage.deleteRuleSaved'))
+  void Promise.all([store.refreshFolders(), store.refreshFiles()])
+}
+/** Confirm dialogs: a non-Super Admin delete of a protected item goes to the approval queue. */
+const goesToApproval = (item: { delete_approval_effective?: boolean } | null) => Boolean(item && item.delete_approval_effective && !auth.isSuperAdmin)
 const mobileTreeOpen = ref(false)
 
 // -- computed ----------------------------------------------------------------
@@ -355,6 +409,10 @@ const bulkDeleteAction = useAsyncAction(async (): Promise<void> => {
     if (r.deleted.items) store.toast('success', t('storage.selDeleteDone', { count: formatNumber(r.deleted.items) }))
     if (r.skipped.length) store.toast('error', t('storage.selDeleteFailed', { count: formatNumber(r.skipped.length) }), 8000)
     if (r.r2.failed) store.toast('info', t('storage.r2Queued', { count: formatNumber(r.r2.failed) }), 8000)
+    if (r.pending && r.pending.length) {
+      store.toast('info', t('storage.selDeletePending', { count: formatNumber(r.pending.length) }), 9000)
+      store.notifyApprovalChanged()
+    }
   } catch (err) {
     store.toast('error', apiErrorMessage(err, 'storage.deleteFailed'))
   } finally {
@@ -478,9 +536,14 @@ function doDeleteFile(): void {
 
 async function removeFile(target: StorageFile): Promise<void> {
   try {
-    await deleteFile(target.id)
-    store.toast('success', t('storage.fileDeleted'))
+    const out = await deleteFile(target.id)
     fileDeleteTarget.value = null
+    if (out && out.pending) {
+      store.toast('info', t('storage.deletePending', { name: out.request.target_name }), 8000)
+      store.notifyApprovalChanged()
+      return
+    }
+    store.toast('success', t('storage.fileDeleted'))
     await Promise.all([store.refreshFiles(), store.refreshFolders()])
   } catch (err) {
     store.toast('error', apiErrorMessage(err, 'storage.deleteFailed'))
@@ -561,6 +624,14 @@ function folderMenuId(f: StorageFolder): string {
       <div class="flex flex-wrap items-center gap-2">
         <button class="btn btn-secondary lg:hidden" @click="mobileTreeOpen = !mobileTreeOpen">
           <Folder :size="16" /> {{ t('storage.folders') }}
+        </button>
+        <button class="btn btn-secondary relative" data-testid="delete-requests-btn" @click="deleteRequestsOpen = true">
+          <Inbox :size="16" /> {{ t('storage.deleteRequests') }}
+          <span
+            v-if="approvalBadge"
+            class="absolute -right-1.5 -top-1.5 min-w-[1.25rem] rounded-full bg-rose-600 px-1.5 text-center text-[11px] font-bold leading-5 text-white"
+            data-testid="delete-requests-badge"
+          >{{ formatNumber(approvalBadge) }}</span>
         </button>
         <button
           v-if="canCreateFolder"
@@ -862,7 +933,10 @@ function folderMenuId(f: StorageFolder): string {
                   />
                   <Folder :size="26" class="shrink-0 text-amber-500" />
                   <div class="min-w-0 flex-1">
-                    <p class="truncate text-sm font-semibold text-slate-800">{{ folder.name }}</p>
+                    <p class="flex items-center gap-1 truncate text-sm font-semibold text-slate-800">
+                      <span class="truncate">{{ folder.name }}</span>
+                      <ShieldAlert v-if="folder.delete_approval_effective" :size="13" class="shrink-0 text-amber-600" :aria-label="t('storage.deleteRuleBadge')" data-testid="protected-badge" />
+                    </p>
                     <p class="text-xs text-slate-400">
                       {{ tn(folder.child_count, 'storage.folderCountOne', 'storage.folderCountOther') }} ·
                       {{ tn(folder.file_count, 'storage.fileCountOne', 'storage.fileCountOther') }}
@@ -929,6 +1003,14 @@ function folderMenuId(f: StorageFolder): string {
                     >
                       <Shield :size="15" /> {{ t('storage.permissions') }}
                     </button>
+                    <button
+                      v-if="auth.isSuperAdmin"
+                      class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                      data-testid="menu-delete-rule"
+                      @click="openFolderRule(folder)"
+                    >
+                      <ShieldAlert :size="15" /> {{ t('storage.deleteRule') }}
+                    </button>
                     <LoadingButton
                       v-if="folder.permissions.can_delete"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-rose-600 hover:bg-rose-50"
@@ -971,7 +1053,10 @@ function folderMenuId(f: StorageFolder): string {
                     @dblclick.stop
                   />
                   <Folder :size="20" class="shrink-0 text-amber-500" />
-                  <p class="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{{ folder.name }}</p>
+                  <p class="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">
+                    {{ folder.name }}
+                    <ShieldAlert v-if="folder.delete_approval_effective" :size="13" class="ml-1 inline text-amber-600" :aria-label="t('storage.deleteRuleBadge')" data-testid="protected-badge" />
+                  </p>
                   <p class="hidden text-xs text-slate-400 sm:block">{{ formatDate(folder.created_at) }}</p>
                   <button
                     class="rounded-lg p-1.5 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100"
@@ -1033,6 +1118,14 @@ function folderMenuId(f: StorageFolder): string {
                     >
                       <Shield :size="15" /> {{ t('storage.permissions') }}
                     </button>
+                    <button
+                      v-if="auth.isSuperAdmin"
+                      class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                      data-testid="menu-delete-rule"
+                      @click="openFolderRule(folder)"
+                    >
+                      <ShieldAlert :size="15" /> {{ t('storage.deleteRule') }}
+                    </button>
                     <LoadingButton
                       v-if="folder.permissions.can_delete"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-rose-600 hover:bg-rose-50"
@@ -1087,7 +1180,10 @@ function folderMenuId(f: StorageFolder): string {
                       <p class="truncate text-sm font-semibold text-slate-800" :title="file.file_name">
                         {{ file.file_name }}
                       </p>
-                      <p class="text-xs text-slate-400">{{ formatBytes(file.file_size) }}</p>
+                      <p class="flex items-center gap-1 text-xs text-slate-400">
+                        {{ formatBytes(file.file_size) }}
+                        <ShieldAlert v-if="file.delete_approval_effective" :size="12" class="text-amber-600" :aria-label="t('storage.deleteRuleBadge')" data-testid="protected-badge" />
+                      </p>
                     </div>
                   </div>
                   <p class="truncate text-xs text-slate-400">
@@ -1147,6 +1243,14 @@ function folderMenuId(f: StorageFolder): string {
                     >
                       <FolderInput :size="15" /> {{ t('common.move') }}
                     </button>
+                    <button
+                      v-if="auth.isSuperAdmin"
+                      class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                      data-testid="menu-delete-rule"
+                      @click="openFileRule(file)"
+                    >
+                      <ShieldAlert :size="15" /> {{ t('storage.deleteRule') }}
+                    </button>
                     <LoadingButton
                       v-if="fileCaps?.can_delete"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-rose-600 hover:bg-rose-50"
@@ -1205,6 +1309,7 @@ function folderMenuId(f: StorageFolder): string {
                           <span class="max-w-[280px] truncate font-medium text-slate-800" :title="file.file_name">
                             {{ file.file_name }}
                           </span>
+                          <ShieldAlert v-if="file.delete_approval_effective" :size="13" class="shrink-0 text-amber-600" :aria-label="t('storage.deleteRuleBadge')" data-testid="protected-badge" />
                         </div>
                       </td>
                       <td class="px-4 py-2.5 text-slate-500">{{ formatBytes(file.file_size) }}</td>
@@ -1266,6 +1371,14 @@ function folderMenuId(f: StorageFolder): string {
                             @click="fileMoveTarget = file"
                           >
                             {{ t('common.move') }}
+                          </button>
+                          <button
+                            v-if="auth.isSuperAdmin"
+                            class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                            data-testid="menu-delete-rule"
+                            @click="openFileRule(file)"
+                          >
+                            {{ t('storage.deleteRule') }}
                           </button>
                           <LoadingButton
                             v-if="fileCaps?.can_delete"
@@ -1493,6 +1606,9 @@ function folderMenuId(f: StorageFolder): string {
             "<strong>{{ folderDeleteTarget.name }}</strong>"
             {{ t('storage.deleteFolderBody', { folders: formatNumber(folderDeleteTarget.child_count), files: formatNumber(folderDeleteTarget.file_count) }) }}
           </p>
+          <p v-if="goesToApproval(folderDeleteTarget)" class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="delete-needs-approval">
+            {{ t('storage.deleteNeedsApproval') }}
+          </p>
           <div class="mt-5 flex justify-end gap-3">
             <button class="btn btn-secondary" @click="folderDeleteTarget = null">{{ t('common.cancel') }}</button>
             <LoadingButton
@@ -1559,6 +1675,9 @@ function folderMenuId(f: StorageFolder): string {
             "<strong>{{ fileDeleteTarget.file_name }}</strong>"
             {{ tn(fileDeleteTarget.version_count, 'storage.deleteFileBodyOne', 'storage.deleteFileBodyOther') }}
           </p>
+          <p v-if="goesToApproval(fileDeleteTarget)" class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="delete-needs-approval">
+            {{ t('storage.deleteNeedsApproval') }}
+          </p>
           <div class="mt-5 flex justify-end gap-3">
             <button class="btn btn-secondary" @click="fileDeleteTarget = null">{{ t('common.cancel') }}</button>
             <LoadingButton
@@ -1583,8 +1702,28 @@ function folderMenuId(f: StorageFolder): string {
       v-if="permissionFolder"
       :folder-id="permissionFolder.id"
       :folder-name="permissionFolder.name"
+      :delete-approval="permissionFolder.delete_approval ?? null"
+      :delete-inherited="parentEffective(permissionFolder.parent_id)"
       @close="permissionFolder = null"
-      @saved="store.refreshFolders()"
+      @saved="store.refreshFolders(); store.refreshFiles()"
+    />
+
+    <DeleteRequestsPanel
+      v-if="deleteRequestsOpen"
+      @close="deleteRequestsOpen = false; refreshApprovalBadge()"
+      @changed="onApprovalChanged"
+      @toast="(kind, message) => store.toast(kind, message, 8000)"
+    />
+
+    <DeleteRuleDialog
+      v-if="ruleTarget"
+      :kind="ruleTarget.kind"
+      :id="ruleTarget.id"
+      :name="ruleTarget.name"
+      :value="ruleTarget.value"
+      :inherited="ruleTarget.inherited"
+      @close="ruleTarget = null"
+      @saved="onRuleSaved"
     />
   </div>
 </template>

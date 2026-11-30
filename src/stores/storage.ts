@@ -229,6 +229,12 @@ export const storageStore = {
   async removeFolder(id: number): Promise<boolean> {
     try {
       const out = await deleteFolder(id)
+      if (out && out.pending) {
+        // Protected: sent to the Super Admin approval queue, nothing deleted yet.
+        this.toast('info', t('storage.deletePending', { name: out.request.target_name }), 8000)
+        this.notifyApprovalChanged()
+        return true
+      }
       if (state.currentFolderId === id) await this.navigateTo('root')
       else await Promise.all([this.refreshFolders(), this.refreshFiles()])
       this.toast('success', t('storage.folderDeleted'))
@@ -417,6 +423,12 @@ export const storageStore = {
       }
     }
     return result
+  },
+
+  /** Listeners (badge) refresh when a delete request is created / decided. */
+  approvalListeners: new Set<() => void>(),
+  notifyApprovalChanged(): void {
+    this.approvalListeners.forEach((fn) => fn())
   },
 
   dismissUpload(id: string): void {

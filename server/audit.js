@@ -42,6 +42,11 @@ const ACTIONS = {
   FOLDER_DOWNLOAD_SELECTION: "folder.download_selection",
   FOLDER_BULK_DELETE: "folder.bulk_delete",
   FOLDER_UPLOAD_TREE: "folder.upload_tree",
+  FOLDER_DELETE_APPROVAL: "folder.delete_approval",
+  FILE_DELETE_APPROVAL: "file.delete_approval",
+  DELETE_REQUEST_CREATED: "delete_request.created",
+  DELETE_REQUEST_APPROVED: "delete_request.approved",
+  DELETE_REQUEST_REJECTED: "delete_request.rejected",
   FOLDER_UPDATE: "folder.update",
   FOLDER_RENAME: "folder.rename",
   FOLDER_MOVE: "folder.move",
@@ -90,6 +95,7 @@ const MODULE_RULES = [
   ["folder.*", "data_warrior"],
   ["file.*", "data_warrior"],
   ["permission.*", "data_warrior"],
+  ["delete_request.*", "data_warrior"],
   ["recheck.*", "number_rechecking"],
   ["loader.*", "loader"],
   ["master_data.*", "master_data"],
@@ -267,6 +273,11 @@ function describe(action, d, entityId) {
     case "user.deactivate": return `Deactivated user ${who}`.trim();
     case "folder.create": return `Created folder "${x.name || entityId}"`;
     case "folder.bulk_create": return `Bulk-created ${x.created || 0} folder(s)${x.parent ? ` in "${x.parent}"` : ""} from Excel${x.skipped ? ` (${x.skipped} skipped)` : ""}`;
+    case "folder.delete_approval":
+    case "file.delete_approval": return `Set delete approval of ${action.startsWith("file") ? "file" : "folder"} "${x.name || entityId}" from ${String(x.from || "inherit").replace(/_/g, " ")} to ${String(x.to || "inherit").replace(/_/g, " ")}`;
+    case "delete_request.created": return `Requested deletion of ${x.kind || "item"} "${x.name || entityId}" — waiting for Super Admin approval${x.kind === "folder" ? ` (${x.folders || 0} folder(s), ${x.files || 0} file(s))` : ""}`;
+    case "delete_request.approved": return `Approved (ACC) deletion of "${x.name || entityId}"${x.requested_by ? ` requested by ${x.requested_by}` : ""}${x.already_deleted ? " — it was already deleted" : ` (${x.folders_deleted || 0} folder(s), ${x.files_deleted || 0} file(s) deleted)`}`;
+    case "delete_request.rejected": return `Rejected deletion of "${x.name || entityId}"${x.requested_by ? ` requested by ${x.requested_by}` : ""}${x.note ? `: ${x.note}` : ""}`;
     case "folder.upload_tree": return `${x.source === "paste" ? "Pasted" : "Dropped"} local folders into "${x.parent || "Root"}": ${x.created || 0} created, ${x.merged || 0} merged into existing${Array.isArray(x.merged_paths) && x.merged_paths.length ? ` (${x.merged_paths.slice(0, 5).join(", ")})` : ""}`;
     case "folder.bulk_delete": return `Bulk-deleted ${x.folders_deleted || 0} folder(s) and ${x.files_deleted || 0} file(s)${x.r2_objects ? ` (${x.r2_deleted || 0}/${x.r2_objects} storage object(s) removed${x.r2_failed ? `, ${x.r2_failed} queued for cleanup` : ""})` : ""}`;
     case "folder.download_selection": return `Downloaded a selection as zip (${x.files || 0} file(s) from ${x.folders || 0} folder(s) and ${x.selected_files || 0} selected file(s))`;

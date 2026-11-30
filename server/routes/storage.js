@@ -27,6 +27,35 @@ const { createZip } = require("../zipWriter");
 const bulk = require("../folderBulk");
 const storageDelete = require("../storageDelete");
 const folderTree = require("../folderTreeUpload");
+const deleteApproval = require("../deleteApproval");
+
+/**
+ * Non-Super Admin delete of a protected item: create (or reuse) a pending
+ * request instead of deleting → 202 { pending: true, request }.
+ */
+async function queueDeleteRequest(req, kind, target) {
+  const out = await deleteApproval.createRequest({ user: req.user, kind, target });
+  if (out.created) {
+    await logAudit({
+      req,
+      userId: req.user.id,
+      action: ACTIONS.DELETE_REQUEST_CREATED,
+      entityType: kind,
+      entityId: Number(target.id),
+      metadata: {
+        request_id: out.request.id,
+        kind,
+        name: out.request.target_name,
+        path: out.request.target_path,
+        folders: out.request.folder_count,
+        files: out.request.file_count,
+        notified: out.notified,
+      },
+      ip: clientIp(req),
+    });
+  }
+  return out;
+}
 
 /** Data Warrior permission management is a Super Admin–only feature. */
 function requireStorageSuperAdmin(req, res) {
@@ -56,7 +85,7 @@ function clientIp(req) {
 // --- helpers ---------------------------------------------------------------
 
 const FOLDER_SELECT = `
-  SELECT f.id, f.parent_id, f.name, f.description,
+  SELECT f.id, f.parent_id, f.name, f.description, f.delete_approval,
          f.created_by, f.updated_by, f.created_at, f.updated_at,
          uc.full_name AS created_by_name,
          (SELECT COUNT(*) FROM storage_folders c
@@ -67,7 +96,7 @@ const FOLDER_SELECT = `
     LEFT JOIN users uc ON uc.id = f.created_by`;
 
 const FILE_SELECT = `
-  SELECT fl.id, fl.folder_id, fl.file_name, fl.original_name, fl.mime_type,
+  SELECT fl.id, fl.folder_id, fl.file_name, fl.original_name, fl.mime_type, fl.delete_approval,
          fl.file_extension, fl.file_size, fl.storage_provider, fl.bucket_name,
          fl.object_key, fl.file_url, fl.uploaded_by, fl.created_at, fl.updated_at,
          u.full_name AS uploaded_by_name,
@@ -129,6 +158,8 @@ router.get("/folders", async (req, res) => {
     // Also compute per-folder capability sets for UI affordances.
     const rolesById = await getRolesById();
     const allRows = await query("SELECT * FROM storage_folder_permissions");
+    // Delete approval: nearest explicit rule (folder → parents).
+    const approvalMap = deleteApproval.effectiveFolderMap(folders);
 
     const withCaps = await Promise.all(
       visible.map(async (f) => {
@@ -138,6 +169,8 @@ router.get("/folders", async (req, res) => {
           ...f,
           child_count: Number(f.child_count),
           file_count: Number(f.file_count),
+          delete_approval: f.delete_approval === null || f.delete_approval === undefined ? null : Number(f.delete_approval),
+          delete_approval_effective: Boolean(approvalMap.get(Number(f.id))),
           permissions: {
             can_view: perms.can_view,
             can_create_folder: perms.can_create_folder,
@@ -650,6 +683,25 @@ router.post("/bulk-delete", async (req, res) => {
       }
     }
 
+    // Delete approval: protected items become pending requests (Super Admin: never).
+    const pending = [];
+    if (!deleteApproval.isSuperAdmin(req.user)) {
+      for (const id of okFolders.slice()) {
+        const [f] = await query("SELECT * FROM storage_folders WHERE id = ?", [id]);
+        if (!(await deleteApproval.needsApproval(req.user, "folder", f))) continue;
+        const q = await queueDeleteRequest(req, "folder", f);
+        pending.push({ kind: "folder", id, name: f.name, requestId: q.request.id });
+        okFolders.splice(okFolders.indexOf(id), 1);
+      }
+      for (const id of okFiles.slice()) {
+        const [f] = await query("SELECT * FROM storage_files WHERE id = ?", [id]);
+        if (!(await deleteApproval.needsApproval(req.user, "file", f))) continue;
+        const q = await queueDeleteRequest(req, "file", f);
+        pending.push({ kind: "file", id, name: f.file_name, requestId: q.request.id });
+        okFiles.splice(okFiles.indexOf(id), 1);
+      }
+    }
+
     // One R2 purge for everything (folders' trees + selected files).
     const folderIdsAll = okFolders.length ? await storageDelete.descendantFolderIds(okFolders) : [];
     const { files, keyOwner } = await storageDelete.filesAndKeys({ folderIds: folderIdsAll, fileIds: okFiles });
@@ -676,6 +728,7 @@ router.post("/bulk-delete", async (req, res) => {
         r2_deleted: r2Result.deleted,
         r2_failed: r2Result.failed,
         skipped: skipped.length,
+        pending_approval: pending.length,
         names: names.slice(0, 50),
       },
       ip: clientIp(req),
@@ -685,7 +738,134 @@ router.post("/bulk-delete", async (req, res) => {
       deleted: { items: okFolders.length + okFiles.length, folders: folderIdsAll.length, files: files.length },
       r2: r2Result,
       skipped,
+      pending,
     });
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Delete approval ("Notify on delete"): rule, queue, ACC / Reject, notifications
+// ---------------------------------------------------------------------------
+
+function approvalFail(res, err) {
+  if (err instanceof deleteApproval.ApprovalError) {
+    return res.status(err.status).json({ ok: false, code: err.code, message: err.message });
+  }
+  return fail(res, err);
+}
+
+/** PUT /api/storage/{folders|files}/:id/delete-approval { value: true | false | null } — Super Admin. */
+for (const kind of ["folder", "file"]) {
+  router.put(`/${kind}s/:id/delete-approval`, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const value = (req.body || {}).value === undefined ? undefined : (req.body || {}).value;
+      const out = await deleteApproval.setRule({ user: req.user, kind, id, value });
+      const [row] = await query(kind === "file" ? "SELECT file_name AS name FROM storage_files WHERE id = ?" : "SELECT name FROM storage_folders WHERE id = ?", [id]);
+      if (out.before !== out.after) {
+        await logAudit({
+          req,
+          userId: req.user.id,
+          action: kind === "file" ? ACTIONS.FILE_DELETE_APPROVAL : ACTIONS.FOLDER_DELETE_APPROVAL,
+          entityType: kind,
+          entityId: id,
+          before: { delete_approval: deleteApproval.ruleLabel(out.before) },
+          after: { delete_approval: deleteApproval.ruleLabel(out.after) },
+          metadata: { name: row ? row.name : null, from: deleteApproval.ruleLabel(out.before), to: deleteApproval.ruleLabel(out.after) },
+          ip: clientIp(req),
+        });
+      }
+      const effective = kind === "file"
+        ? await deleteApproval.fileRequiresApproval(await query("SELECT folder_id, delete_approval FROM storage_files WHERE id = ?", [id]).then((r) => r[0]))
+        : await deleteApproval.folderRequiresApproval(id);
+      return res.json({ ok: true, delete_approval: out.after, delete_approval_effective: effective });
+    } catch (err) {
+      return approvalFail(res, err);
+    }
+  });
+}
+
+/** GET /api/storage/delete-requests?status=pending|approved|rejected|all — Super Admin: all; others: own. */
+router.get("/delete-requests", async (req, res) => {
+  try {
+    const out = await deleteApproval.listRequests({ user: req.user, status: String(req.query.status || "pending"), page: req.query.page, pageSize: req.query.pageSize });
+    return res.json({ ok: true, ...out, canDecide: deleteApproval.isSuperAdmin(req.user) });
+  } catch (err) {
+    return approvalFail(res, err);
+  }
+});
+
+/** POST /api/storage/delete-requests/:id/approve — Super Admin (ACC): deletes the target incl. R2. */
+router.post("/delete-requests/:id/approve", async (req, res) => {
+  try {
+    const out = await deleteApproval.approve({ id: Number(req.params.id), user: req.user });
+    await logAudit({
+      req,
+      userId: req.user.id,
+      action: ACTIONS.DELETE_REQUEST_APPROVED,
+      entityType: out.request.target_type,
+      entityId: out.request.target_id,
+      metadata: {
+        request_id: out.request.id,
+        name: out.request.target_name,
+        path: out.request.target_path,
+        requested_by: out.request.requested_by_name,
+        folders_deleted: out.result.folders,
+        files_deleted: out.result.files,
+        r2_objects: out.result.r2.objects,
+        r2_deleted: out.result.r2.deleted,
+        r2_failed: out.result.r2.failed,
+        already_deleted: out.result.already_deleted,
+      },
+      ip: clientIp(req),
+    });
+    return res.json({ ok: true, request: out.request, result: out.result });
+  } catch (err) {
+    return approvalFail(res, err);
+  }
+});
+
+/** POST /api/storage/delete-requests/:id/reject { note? } — Super Admin: nothing is deleted. */
+router.post("/delete-requests/:id/reject", async (req, res) => {
+  try {
+    const out = await deleteApproval.reject({ id: Number(req.params.id), user: req.user, note: (req.body || {}).note });
+    await logAudit({
+      req,
+      userId: req.user.id,
+      action: ACTIONS.DELETE_REQUEST_REJECTED,
+      entityType: out.request.target_type,
+      entityId: out.request.target_id,
+      metadata: {
+        request_id: out.request.id,
+        name: out.request.target_name,
+        path: out.request.target_path,
+        requested_by: out.request.requested_by_name,
+        note: out.request.decision_note,
+      },
+      ip: clientIp(req),
+    });
+    return res.json({ ok: true, request: out.request });
+  } catch (err) {
+    return approvalFail(res, err);
+  }
+});
+
+/** GET /api/storage/notifications — own in-app notifications (+ unread count). */
+router.get("/notifications", async (req, res) => {
+  try {
+    return res.json({ ok: true, ...(await deleteApproval.listNotifications(req.user.id, req.query.limit)) });
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+/** POST /api/storage/notifications/read { ids?: number[] } — mark own notifications read (all when no ids). */
+router.post("/notifications/read", async (req, res) => {
+  try {
+    const marked = await deleteApproval.markNotificationsRead(req.user.id, (req.body || {}).ids);
+    return res.json({ ok: true, marked });
   } catch (err) {
     return fail(res, err);
   }
@@ -909,6 +1089,13 @@ router.delete("/folders/:id", async (req, res) => {
     if (!existing) return res.status(404).json({ ok: false, message: "Folder not found." });
 
     await authorizeFolder(req.user, id, "can_delete");
+
+    // Delete approval: a non-Super Admin delete of a protected folder (or one
+    // containing a protected item) becomes a pending request.
+    if (await deleteApproval.needsApproval(req.user, "folder", existing)) {
+      const q = await queueDeleteRequest(req, "folder", existing);
+      return res.status(202).json({ ok: true, pending: true, created: q.created, request: q.request });
+    }
 
     // Folder + every sub-folder, their files and all file versions: R2 objects
     // deleted in batches (failures queued in storage_r2_cleanup), then the rows.
@@ -1159,9 +1346,17 @@ router.get("/files", async (req, res) => {
       };
     }
 
+    // Delete approval per file: own rule, else the folder's effective rule.
+    const folderRule = new Map();
+    for (const fid of new Set(files.map((f) => Number(f.folder_id)))) folderRule.set(fid, await deleteApproval.folderRequiresApproval(fid));
     return res.json({
       ok: true,
-      files: files.map((f) => ({ ...f, version_count: Number(f.version_count) })),
+      files: files.map((f) => ({
+        ...f,
+        version_count: Number(f.version_count),
+        delete_approval: f.delete_approval === null || f.delete_approval === undefined ? null : Number(f.delete_approval),
+        delete_approval_effective: deleteApproval.effectiveFileRule(f.delete_approval, folderRule.get(Number(f.folder_id))),
+      })),
       total: Number(total),
       page,
       pageSize,
@@ -1563,6 +1758,11 @@ router.delete("/files/:id", async (req, res) => {
     if (!existing) return res.status(404).json({ ok: false, message: "File not found." });
 
     await authorizeFolder(req.user, Number(existing.folder_id), "can_delete");
+
+    if (await deleteApproval.needsApproval(req.user, "file", existing)) {
+      const q = await queueDeleteRequest(req, "file", existing);
+      return res.status(202).json({ ok: true, pending: true, created: q.created, request: q.request });
+    }
 
     // The file and all its versions: R2 objects in one batch (failures queued
     // in storage_r2_cleanup), then the row.

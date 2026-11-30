@@ -30,6 +30,10 @@ export interface StorageFolder {
   child_count: number
   file_count: number
   permissions: FolderPermissions
+  /** Delete approval rule: null inherit, 1 required, 0 not required. */
+  delete_approval?: number | null
+  /** Effective rule (own or inherited): deletes by non-Super Admins need approval. */
+  delete_approval_effective?: boolean
 }
 
 export interface StorageFile {
@@ -50,6 +54,8 @@ export interface StorageFile {
   uploaded_by_name: string | null
   folder_name: string | null
   version_count: number
+  delete_approval?: number | null
+  delete_approval_effective?: boolean
 }
 
 export interface FileVersion {
@@ -174,14 +180,74 @@ export async function ensureFolderTree(parentId: number | null, paths: string[],
 export interface R2DeleteResult { objects: number; deleted: number; failed: number }
 
 /** Deletes the folder, every sub-folder and all files (also from R2). */
-export async function deleteFolder(id: number): Promise<{ folders: number; files: number; r2: R2DeleteResult }> {
+/** A protected delete by a non-Super Admin returns 202 { pending: true, request } instead. */
+export interface PendingDelete { pending: true; created: boolean; request: DeleteRequest }
+
+export async function deleteFolder(id: number): Promise<{ folders: number; files: number; r2: R2DeleteResult; pending?: false } | PendingDelete> {
   return (await axios.delete(`/api/storage/folders/${id}`)).data
+}
+
+// -- Delete approval ("Notify on delete") ------------------------------------------------
+
+export type DeleteRequestStatus = 'pending' | 'approved' | 'rejected'
+export interface DeleteRequest {
+  id: number
+  status: DeleteRequestStatus
+  target_type: 'folder' | 'file'
+  target_id: number
+  target_name: string
+  target_path: string | null
+  folder_count: number
+  file_count: number
+  total_bytes: number
+  requested_by: number | null
+  requested_by_name: string | null
+  requested_at: string
+  decided_by: number | null
+  decided_by_name: string | null
+  decided_at: string | null
+  decision_note: string | null
+  result: { already_deleted?: boolean; folders?: number; files?: number; r2?: R2DeleteResult } | null
+}
+export interface DeleteRequestList {
+  requests: DeleteRequest[]
+  counts: Record<DeleteRequestStatus, number>
+  canDecide: boolean
+}
+export async function listDeleteRequests(status: DeleteRequestStatus | 'all' = 'pending'): Promise<DeleteRequestList> {
+  return (await axios.get('/api/storage/delete-requests', { params: { status } })).data
+}
+export async function approveDeleteRequest(id: number): Promise<{ request: DeleteRequest; result: NonNullable<DeleteRequest['result']> }> {
+  return (await axios.post(`/api/storage/delete-requests/${id}/approve`)).data
+}
+export async function rejectDeleteRequest(id: number, note: string): Promise<{ request: DeleteRequest }> {
+  return (await axios.post(`/api/storage/delete-requests/${id}/reject`, { note })).data
+}
+/** Super Admin: true (required), false (not required), null (inherit from the parent folder). */
+export async function setDeleteApproval(kind: 'folder' | 'file', id: number, value: boolean | null): Promise<{ delete_approval: number | null; delete_approval_effective: boolean }> {
+  return (await axios.put(`/api/storage/${kind}s/${id}/delete-approval`, { value })).data
+}
+export interface StorageNotification {
+  id: number
+  type: 'delete_requested' | 'delete_approved' | 'delete_rejected'
+  request_id: number | null
+  payload: { name?: string; path?: string; kind?: string; actor?: string; note?: string | null } | null
+  read_at: string | null
+  created_at: string
+}
+export async function listNotifications(): Promise<{ unread: number; notifications: StorageNotification[] }> {
+  return (await axios.get('/api/storage/notifications')).data
+}
+export async function markNotificationsRead(ids?: number[]): Promise<void> {
+  await axios.post('/api/storage/notifications/read', ids ? { ids } : {})
 }
 
 export interface BulkDeleteResult {
   deleted: { items: number; folders: number; files: number }
   r2: R2DeleteResult
   skipped: Array<{ kind: 'folder' | 'file'; id: number; reason: 'forbidden' | 'not_found' }>
+  /** Protected items sent to the approval queue instead of being deleted. */
+  pending: Array<{ kind: 'folder' | 'file'; id: number; name: string; requestId: number }>
 }
 /** Multi-selection delete: folders with everything inside + files, one R2 purge. */
 export async function bulkDelete(folderIds: number[], fileIds: number[]): Promise<BulkDeleteResult> {
@@ -270,8 +336,8 @@ export async function updateFile(
   return resp.data.file
 }
 
-export async function deleteFile(id: number): Promise<void> {
-  await axios.delete(`/api/storage/files/${id}`)
+export async function deleteFile(id: number): Promise<{ ok: true; pending?: false } | PendingDelete> {
+  return (await axios.delete(`/api/storage/files/${id}`)).data
 }
 
 export async function getFolderPermissions(

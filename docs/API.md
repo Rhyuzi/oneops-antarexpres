@@ -68,6 +68,29 @@ Audit rows `folder.move` / `file.move` keep `from_path` / `to_path` (`Root / 202
 |---|---|---|
 | POST | `/api/storage/folders/tree` | `{ parentId \| null, paths: string[], source?: "drop" \| "paste" }`. `paths` are relative folder paths (`"Invoices/2026/Nov"`); ancestors are added. **A folder whose name already exists in the target (case-insensitive) is reused, i.e. merged, never duplicated**; missing folders are created. Permissions are checked before anything is written: creating needs `can_create_folder` on the nearest existing ancestor, and a new root folder needs Super Admin (403 `ROOT_ADMIN_ONLY`). If only merges are needed, no create right is required. Returns `{ folders: { path → id }, created: [{path,id}], merged: [{path,id,name}] }`. 400 `INVALID_NAME` / `PATH_TOO_DEEP` (> 32 levels) / `TOO_MANY_FOLDERS` (> 2,000). Audit `folder.upload_tree` (created / merged counts and paths, source) |
 
+## Storage — Delete approval ("Notify on delete", migration 017)
+
+**Rule.** `storage_folders.delete_approval` and `storage_files.delete_approval` hold `NULL` (inherit, the default), `1` (approval required) or `0` (not required; this overrides a parent). The nearest explicit value wins: file → its folder → … → top-level folder. Only Super Admin sets the rule: ⋮ → *Delete approval* on a folder or file, or the section in the folder's Permissions modal. `GET /folders` and `GET /files` return `delete_approval` and `delete_approval_effective`; the UI shows a shield badge on protected items.
+
+**Delete by a non-Super Admin.** These deletes do not run; they create a **pending request** instead:
+- a file whose effective rule is *required*;
+- a folder whose effective rule is *required*;
+- a folder that **contains** a protected sub-folder or file.
+
+`DELETE /folders/:id` and `DELETE /files/:id` then answer **202** `{ pending: true, created, request }`. A second delete of the same target returns the existing pending request (`created: false`). Nothing is deleted and R2 is not touched. Every active Super Admin gets an in-app notification (`delete_requested`) and a best-effort email, and the action is audited as `delete_request.created`. `POST /bulk-delete` deletes the unprotected items, queues the protected ones and lists them in `pending: [{kind, id, name, requestId}]`. Super Admin deletes are never queued.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| PUT | `/api/storage/folders/:id/delete-approval` | Super Admin (403 otherwise) | `{ value: true \| false \| null }` (required / not required / inherit) → `{ delete_approval, delete_approval_effective }`. Audit `folder.delete_approval` (from / to) |
+| PUT | `/api/storage/files/:id/delete-approval` | Super Admin | Same for one file. Audit `file.delete_approval` |
+| GET | `/api/storage/delete-requests?status=pending\|approved\|rejected\|all` | everyone | Super Admin sees all requests, others only their own. `{ requests, counts: {pending, approved, rejected}, canDecide }`. Each request carries a snapshot: name, path, affected folders / files, bytes, requester, decision |
+| POST | `/api/storage/delete-requests/:id/approve` | **Super Admin** (403 `SUPER_ADMIN_ONLY`) | **ACC.** Status → `approved`, then the target is deleted with every sub-folder, file and file version, R2 first (failed objects go to `storage_r2_cleanup`). This is idempotent: if the target is already gone, `result.already_deleted` is `true`. 409 `ALREADY_DECIDED` if the request was already decided. The requester is notified (`delete_approved` + email). Audit `delete_request.approved` (counts, R2 result) |
+| POST | `/api/storage/delete-requests/:id/reject` | **Super Admin** | `{ note? }` (max 500). Status → `rejected`; nothing is deleted. The requester is notified (`delete_rejected` with the note). Audit `delete_request.rejected` |
+| GET | `/api/storage/notifications` | own | `{ unread, notifications: [{ id, type, request_id, payload, read_at, created_at }] }` |
+| POST | `/api/storage/notifications/read` | own | `{ ids? }`; without ids, every notification is marked read |
+
+UI: the **Delete requests** button in the Data Warrior header shows a badge: the pending count for Super Admin, unread notifications for everyone else. It opens a panel with Pending / Approved / Rejected / All filters and counts, the viewer's notifications, and ACC / Reject buttons with confirmation (Reject takes an optional reason) for Super Admin only. The delete confirm dialog warns non-Super Admins when the item is protected.
+
 ## Storage — Files
 
 | Method | Path | Permission | Description |

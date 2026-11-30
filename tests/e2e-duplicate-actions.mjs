@@ -363,8 +363,8 @@ async function main() {
     await waitFor(`[...document.querySelectorAll('.group')].some((c) => c.textContent.includes('${folder}'))`, 'folder card')
     await evaluate(`(() => { const card = [...document.querySelectorAll('.group')].find((c) => c.textContent.includes('${folder}'));
       card.querySelector('button').click() })()`)
-    await waitFor(`!!__t.btn('Delete', [...document.querySelectorAll('.group')].find((c) => c.textContent.includes('${folder}')))`, 'folder menu')
-    await evaluate(`__t.btn('Delete', [...document.querySelectorAll('.group')].find((c) => c.textContent.includes('${folder}'))).click()`)
+    await waitFor(`!![...[...document.querySelectorAll('.group')].find((c) => c.textContent.includes('${folder}')).querySelectorAll('button')].find((b) => __t.visible(b) && b.textContent.includes('Delete') && !b.textContent.includes('approval'))`, 'folder menu')
+    await evaluate(`[...[...document.querySelectorAll('.group')].find((c) => c.textContent.includes('${folder}')).querySelectorAll('button')].find((b) => __t.visible(b) && b.textContent.includes('Delete') && !b.textContent.includes('approval')).click()`)
     await waitFor(`!!__t.modal()`, 'delete folder dialog')
     const r = await rapidAndSettle(`__t.btn('Delete', __t.modal())`, 'DELETE', /^\/api\/storage\/folders\/\d+$/)
     assert(r.n === 1, `delete folder requests = ${r.n}`)
