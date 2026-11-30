@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Bell, Check, File as FileIcon, Folder, Loader2, Trash2, X } from 'lucide-vue-next'
+import { Loader2, Trash2, X } from 'lucide-vue-next'
+import NotificationFeed from './NotificationFeed.vue'
+import DeleteRequestCard from './DeleteRequestCard.vue'
 import {
   approveDeleteRequest,
-  formatBytes,
-  formatDate,
   listDeleteRequests,
   listNotifications,
   markNotificationsRead,
@@ -21,7 +21,8 @@ import { apiErrorMessage } from '../../i18n/systemMessages'
 /**
  * Data Warrior delete-approval queue: filter by status (Pending / Approved /
  * Rejected / All) with counts, ACC / Reject for Super Admin (the API refuses
- * everyone else with 403), and the viewer's notifications (marked read on open).
+ * everyone else with 403), and the viewer's notifications as a social-feed
+ * list (NotificationFeed: unread highlighted, click = read, mark all as read).
  */
 const emit = defineEmits<{
   (e: 'close'): void
@@ -37,16 +38,6 @@ const FILTERS: Array<{ value: Filter; label: MessageKey }> = [
   { value: 'rejected', label: 'storage.drStatusRejected' },
   { value: 'all', label: 'storage.drStatusAll' },
 ]
-const STATUS_CLS: Record<DeleteRequestStatus, string> = {
-  pending: 'bg-amber-100 text-amber-800',
-  approved: 'bg-emerald-100 text-emerald-700',
-  rejected: 'bg-slate-200 text-slate-700',
-}
-const STATUS_LABEL: Record<DeleteRequestStatus, MessageKey> = {
-  pending: 'storage.drStatusPending',
-  approved: 'storage.drStatusApproved',
-  rejected: 'storage.drStatusRejected',
-}
 
 const filter = ref<Filter>('pending')
 const requests = ref<DeleteRequest[]>([])
@@ -61,7 +52,6 @@ const rejectNote = ref('')
 const ops = useKeyedActions()
 
 const allCount = computed(() => counts.value.pending + counts.value.approved + counts.value.rejected)
-const unread = computed(() => notifications.value.filter((n) => !n.read_at))
 
 async function load(): Promise<void> {
   loading.value = true
@@ -81,13 +71,30 @@ async function load(): Promise<void> {
 async function loadNotifications(): Promise<void> {
   try {
     const out = await listNotifications()
-    notifications.value = out.notifications.slice(0, 20)
-    if (out.unread) {
-      await markNotificationsRead()
-      emit('changed')
-    }
+    notifications.value = out.notifications.slice(0, 30)
   } catch {
     /* notifications are optional */
+  }
+}
+
+/** Optimistic: the item turns "read" at once; the badge refreshes via 'changed'. */
+async function markRead(id: number): Promise<void> {
+  const n = notifications.value.find((x) => x.id === id)
+  if (!n || n.read_at) return
+  n.read_at = new Date().toISOString()
+  try {
+    await markNotificationsRead([id])
+  } finally {
+    emit('changed')
+  }
+}
+async function markAllRead(): Promise<void> {
+  const now = new Date().toISOString()
+  notifications.value.forEach((n) => { if (!n.read_at) n.read_at = now })
+  try {
+    await markNotificationsRead()
+  } finally {
+    emit('changed')
   }
 }
 
@@ -99,13 +106,6 @@ onMounted(() => {
 function setFilter(f: Filter): void {
   filter.value = f
   void load()
-}
-
-function notificationText(n: StorageNotification): string {
-  const p = { actor: n.payload?.actor || '?', name: n.payload?.name || '?' }
-  if (n.type === 'delete_requested') return t('storage.notifRequested', p)
-  if (n.type === 'delete_approved') return t('storage.notifApproved', p)
-  return t('storage.notifRejected', p)
 }
 
 async function doApprove(r: DeleteRequest): Promise<void> {
@@ -152,19 +152,8 @@ async function doReject(r: DeleteRequest): Promise<void> {
         </div>
 
         <div class="overflow-auto p-5">
-          <!-- Notifications -->
-          <div v-if="notifications.length" class="mb-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3" data-testid="dr-notifications">
-            <p class="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-700">
-              <Bell :size="13" /> {{ t('storage.drNotifications') }}
-              <span v-if="unread.length" class="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{{ formatNumber(unread.length) }}</span>
-            </p>
-            <ul class="max-h-32 space-y-1 overflow-auto text-sm">
-              <li v-for="n in notifications.slice(0, 8)" :key="n.id" class="flex gap-2" :class="n.read_at ? 'text-slate-500' : 'font-medium text-slate-800'" data-testid="dr-notification" :data-type="n.type">
-                <span class="min-w-0 flex-1 truncate">{{ notificationText(n) }}</span>
-                <span class="shrink-0 text-xs text-slate-400">{{ formatDate(n.created_at) }}</span>
-              </li>
-            </ul>
-          </div>
+          <!-- Notifications (social feed) -->
+          <NotificationFeed v-if="notifications.length" :notifications="notifications" @read="markRead" @read-all="markAllRead" />
 
           <!-- Status filter -->
           <div class="mb-4 flex flex-wrap gap-2" role="tablist">
@@ -191,42 +180,15 @@ async function doReject(r: DeleteRequest): Promise<void> {
           <p v-else-if="!requests.length" class="py-10 text-center text-sm text-slate-500" data-testid="dr-empty">{{ t('storage.drEmpty') }}</p>
 
           <ul v-else class="space-y-3">
-            <li
+            <DeleteRequestCard
               v-for="r in requests"
               :key="r.id"
-              class="rounded-xl border border-slate-200 p-3.5"
-              data-testid="dr-item"
-              :data-request-id="r.id"
-              :data-status="r.status"
-            >
-              <div class="flex items-start gap-3">
-                <Folder v-if="r.target_type === 'folder'" :size="20" class="mt-0.5 shrink-0 text-amber-500" />
-                <FileIcon v-else :size="20" class="mt-0.5 shrink-0 text-slate-500" />
-                <div class="min-w-0 flex-1">
-                  <p class="flex flex-wrap items-center gap-2">
-                    <span class="truncate font-semibold text-slate-800" data-testid="dr-name">{{ r.target_name }}</span>
-                    <span class="chip" :class="STATUS_CLS[r.status]" data-testid="dr-status">{{ t(STATUS_LABEL[r.status]) }}</span>
-                  </p>
-                  <p class="truncate text-xs text-slate-400" :title="r.target_path || ''">{{ r.target_path }}</p>
-                  <p class="mt-1 text-xs text-slate-500">
-                    <template v-if="r.target_type === 'folder'">{{ t('storage.drAffected', { folders: formatNumber(r.folder_count), files: formatNumber(r.file_count) }) }} · </template>
-                    {{ formatBytes(r.total_bytes) }}
-                  </p>
-                  <p class="mt-1 text-xs text-slate-500">{{ t('storage.drRequestedBy', { name: r.requested_by_name || '—', date: formatDate(r.requested_at) }) }}</p>
-                  <p v-if="r.status !== 'pending'" class="text-xs text-slate-500">{{ t('storage.drDecidedBy', { name: r.decided_by_name || '—', date: formatDate(r.decided_at) }) }}</p>
-                  <p v-if="r.decision_note" class="mt-1 rounded-lg bg-slate-50 px-2 py-1 text-xs text-slate-600">{{ t('storage.drNote', { note: r.decision_note }) }}</p>
-                  <p v-if="r.result && r.result.already_deleted" class="mt-1 text-xs text-slate-500">{{ t('storage.drAlreadyDeletedShort') }}</p>
-                </div>
-                <div v-if="canDecide && r.status === 'pending'" class="flex shrink-0 flex-col gap-1.5 sm:flex-row">
-                  <button type="button" class="btn btn-danger px-3 py-1.5 text-sm" :disabled="ops.isBusy(r.id)" data-testid="dr-approve" @click="approveTarget = r">
-                    <Check :size="14" /> {{ t('storage.drApprove') }}
-                  </button>
-                  <button type="button" class="btn btn-secondary px-3 py-1.5 text-sm" :disabled="ops.isBusy(r.id)" data-testid="dr-reject" @click="rejectTarget = r; rejectNote = ''">
-                    <X :size="14" /> {{ t('storage.drReject') }}
-                  </button>
-                </div>
-              </div>
-            </li>
+              :request="r"
+              :can-decide="canDecide"
+              :busy="ops.isBusy(r.id)"
+              @approve="approveTarget = r"
+              @reject="rejectTarget = r; rejectNote = ''"
+            />
           </ul>
         </div>
       </div>

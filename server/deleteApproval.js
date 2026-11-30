@@ -376,7 +376,8 @@ async function listRequests({ user, status = "pending", page = 1, pageSize = 50 
 
 async function listNotifications(userId, limit = 50) {
   const rows = await query(
-    "SELECT id, type, request_id, payload, read_at, created_at FROM storage_notifications WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+    // age_seconds from the DB clock (DATETIMEs are DB-local) — the UI shows "5 min ago".
+    "SELECT id, type, request_id, payload, read_at, created_at, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_seconds FROM storage_notifications WHERE user_id = ? ORDER BY id DESC LIMIT ?",
     [userId, Math.min(200, Number(limit) || 50)]
   );
   const [{ n }] = await query("SELECT COUNT(*) AS n FROM storage_notifications WHERE user_id = ? AND read_at IS NULL", [userId]);
@@ -385,7 +386,7 @@ async function listNotifications(userId, limit = 50) {
     notifications: rows.map((r) => {
       let payload = null;
       try { payload = typeof r.payload === "string" ? JSON.parse(r.payload) : r.payload; } catch (_) {}
-      return { id: Number(r.id), type: r.type, request_id: r.request_id ? Number(r.request_id) : null, payload, read_at: r.read_at, created_at: r.created_at };
+      return { id: Number(r.id), type: r.type, request_id: r.request_id ? Number(r.request_id) : null, payload, read_at: r.read_at, created_at: r.created_at, age_seconds: Math.max(0, Number(r.age_seconds) || 0) };
     }),
   };
 }

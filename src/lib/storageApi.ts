@@ -234,6 +234,8 @@ export interface StorageNotification {
   payload: { name?: string; path?: string; kind?: string; actor?: string; note?: string | null } | null
   read_at: string | null
   created_at: string
+  /** Seconds since created (DB clock). */
+  age_seconds: number
 }
 export async function listNotifications(): Promise<{ unread: number; notifications: StorageNotification[] }> {
   return (await axios.get('/api/storage/notifications')).data

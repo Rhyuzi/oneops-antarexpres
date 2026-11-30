@@ -1,22 +1,5 @@
 "use strict";
 
-/**
- * Authentication for OneOps.
- *
- * - POST /api/auth/login    → verifies bcrypt hash from `users`, issues an
- *   HMAC-SHA256 signed session token in an HttpOnly cookie.
- * - Session payload: { uid, un, ar?, iat, exp } (user id, username, active
- *   role, issue time, expiry). `ar` (Switch Role) is honoured only while that
- *   role is still assigned in the DB — see accountSelf.js.
- * - Every protected route uses requireAuth middleware; roles are attached
- *   to req.user.roles (array of role names).
- * - requireRole('super_admin') gates admin-only endpoints.
- *
- * The token is a base64url(payload).base64url(hmac). Stateless — no server
- * side session store needed, survives restarts, and cannot be forged without
- * the SESSION_SECRET.
- */
-
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const { config } = require("./config");
@@ -40,24 +23,9 @@ function sessionSecret() {
   return config.session.secret;
 }
 
-// ---------------------------------------------------------------------------
-// Session revocation (users.token_valid_after, epoch-second resolution)
-//
-// A session is valid only while payload.iat > UNIX_TIMESTAMP(token_valid_after).
-// Revoking advances the cutoff MONOTONICALLY to max(NOW(), cutoff + 1s), and
-// login issues iat = max(db_now, cutoff + 1). Together this orders events in
-// the same wall-clock second correctly: any session issued before a
-// revocation has iat <= the new cutoff; any session issued after has iat > it.
-// ---------------------------------------------------------------------------
-
 const REVOKE_SESSIONS_SET =
   "token_valid_after = GREATEST(NOW(), COALESCE(token_valid_after + INTERVAL 1 SECOND, NOW()))";
 
-/**
- * Returns a signed session token, or null when no valid secret is set.
- * opts.notBefore: the user's current revocation cutoff (epoch seconds).
- * opts.now: the database clock (epoch seconds) — same clock as the cutoff.
- */
 function signSession(payload, opts) {
   const secret = sessionSecret();
   if (!secret) return null;
@@ -113,10 +81,6 @@ function verifySession(token) {
   if (payload.exp < Math.floor(Date.now() / 1000)) return null;
   return payload;
 }
-
-// ---------------------------------------------------------------------------
-// Cookie helpers (no external cookie parser — one simple cookie is enough)
-// ---------------------------------------------------------------------------
 
 function parseCookies(header) {
   const out = {};

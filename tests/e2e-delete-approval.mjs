@@ -129,6 +129,21 @@ async function main() {
     await waitFor(`Number(document.querySelector('[data-testid="delete-requests-badge"]')?.innerText) >= 2`, 'badge ≥ 2')
     await ev(`document.querySelector('[data-testid="delete-requests-btn"]').click()`)
     await waitFor(`!!${drItem('Keep')}`, 'pending list')
+    // Status badge sits at the RIGHT edge of the card, apart from the name.
+    const geo = await ev(`(() => {
+      const card = ${drItem('Keep')}.getBoundingClientRect()
+      const badge = ${drItem('Keep')}.querySelector('[data-testid="dr-status"]').getBoundingClientRect()
+      const name = ${drItem('Keep')}.querySelector('[data-testid="dr-name"]').getBoundingClientRect()
+      return { cardRight: card.right, badgeRight: badge.right, badgeLeft: badge.left, nameRight: name.right, top: Math.abs(badge.top - name.top) }
+    })()`)
+    assert(geo.cardRight - geo.badgeRight <= 24, `badge at the right edge (${JSON.stringify(geo)})`)
+    assert(geo.badgeLeft - geo.nameRight > 100, `badge not glued to the name (${JSON.stringify(geo)})`)
+    assert(geo.top < 12, 'badge on the title row')
+    // Super Admin feed: "asked to delete" items, unread, avatar + action icon.
+    await waitFor(`!!document.querySelector('[data-testid="dr-notification"][data-type="delete_requested"][data-unread="true"]')`, 'unread request notification')
+    assert(await ev(`document.querySelector('[data-testid="dr-notification"] [data-testid="dr-action-icon"]').dataset.icon === 'request'`), 'request icon')
+    assert(await ev(`[...document.querySelectorAll('[data-testid="dr-notification-text"] strong')].some((s) => s.innerText === 'E2E' || s.innerText.length > 0)`), 'bold parts')
+    await shot('super-feed')
     await ev(`${drItem('Keep')}.querySelector('[data-testid="dr-reject"]').click()`)
     await waitFor(`!!document.querySelector('[data-testid="dr-reject-note"]')`, 'reject dialog')
     await ev(`(() => { const el = document.querySelector('[data-testid="dr-reject-note"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Masih dipakai'); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
@@ -161,7 +176,16 @@ async function main() {
     await waitFor(`!!document.querySelector('[data-testid="dr-notification"]')`, 'notifications')
     const types = await ev(`[...document.querySelectorAll('[data-testid="dr-notification"]')].map((li) => li.dataset.type)`)
     assert(types.includes('delete_approved') && types.includes('delete_rejected'), `types ${types}`)
-    assert(await ev(bodyHas('approved deleting "Protected"')) && await ev(bodyHas('rejected deleting "Keep"')), 'texts')
+    assert(await ev(bodyHas('approved deleting Protected')) && await ev(bodyHas('rejected deleting Keep')), 'texts')
+    // Social feed: avatar, bold target, unread dots; "Mark all as read" clears them and the badge.
+    assert(await ev(`[...document.querySelectorAll('[data-testid="dr-notification-text"] strong[data-role="target"]')].map((s) => s.innerText).includes('Protected')`), 'bold target')
+    assert((await ev(`document.querySelectorAll('[data-testid="dr-unread-dot"]').length`)) >= 2, 'unread dots')
+    assert((await ev(`document.querySelector('[data-testid="dr-notification"] [data-testid="dr-notification-time"]').innerText.trim()`)) === 'just now', 'relative time')
+    await ev(`document.querySelector('[data-testid="dr-mark-all"]').click()`)
+    await waitFor(`document.querySelectorAll('[data-testid="dr-unread-dot"]').length === 0`, 'all read')
+    await shot('finance-feed')
+    await ev(`document.querySelector('[data-testid="delete-requests-panel"] [aria-label="Close"]').click()`)
+    await waitFor(`!document.querySelector('[data-testid="delete-requests-badge"]')`, 'badge cleared')
   })
 
   console.log(`\n${passed} passed, ${failed} failed`)
