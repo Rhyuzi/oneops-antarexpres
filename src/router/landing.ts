@@ -11,5 +11,6 @@ export function landingRouteName(): string {
   if (authStore.can('master_data.view')) return 'master-data-hubs'
   if (authStore.can('account_management.view')) return 'access-management-accounts'
   if (authStore.can('audit_trail.view')) return 'audit-trail'
+  if (authStore.can('asset_management.view')) return 'assets'
   return 'no-access'
 }

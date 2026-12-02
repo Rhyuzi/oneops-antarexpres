@@ -29,6 +29,9 @@ const emailAdminRouter = require("./routes/emailAdmin");
 const auditTrailRouter = require("./routes/auditTrail");
 const loaderRouter = require("./routes/loader");
 const masterDataRouter = require("./routes/masterData");
+const assetsRouter = require("./routes/assets");
+const leaseRemindersRouter = require("./routes/leaseReminders");
+const leaseReminder = require("./assets/leaseReminder");
 const { auditHealth } = require("./audit");
 
 const app = express();
@@ -108,6 +111,10 @@ app.use("/api/audit-trail", auth.requireAuth, requirePermission("audit_trail.vie
 app.use("/api/loader", auth.requireAuth, requirePermission("loader.view"), express.json({ limit: "30mb" }), loaderRouter);
 // Master Data: loader reference tables CRUD + audit (master_data.view; .manage / .audit per route).
 app.use("/api/master-data", auth.requireAuth, requirePermission("master_data.view"), express.json({ limit: "30mb" }), masterDataRouter);
+// Asset Management (Mobil & Gudang): asset_management.view (+ .manage per route).
+app.use("/api/assets", auth.requireAuth, requirePermission("asset_management.view"), assetsRouter);
+// Lease reminders of the signed-in user (sent by "System"): any recipient, no module permission.
+app.use("/api/lease-reminders", auth.requireAuth, leaseRemindersRouter);
 // Number Rechecking proxy. Its auth + module gates live ON the /awb-detail
 // route inside the router — never put middleware on a bare "/api" mount,
 // or it runs for every /api/* request (that bug blocked password reset).
@@ -156,6 +163,10 @@ async function start() {
   // Loader API jobs live in memory: any left "running"/"paused" by a previous
   // process can't continue → mark them interrupted (history stays accurate).
   await require("./loader/jobs").markInterruptedJobs();
+
+  // Lease reminders at 10:00 / 12:00 / 15:00 WIB (idempotent across workers;
+  // timer is unref'd). LEASE_REMINDER_SCHEDULER=off disables it (tests).
+  if (String(process.env.LEASE_REMINDER_SCHEDULER || "").toLowerCase() !== "off") leaseReminder.startScheduler();
 
   app.listen(PORT, () => {
     console.log(`[oneops] backend listening on http://localhost:${PORT}`);

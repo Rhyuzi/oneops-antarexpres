@@ -112,6 +112,12 @@ const routes = [
         meta: { titleKey: 'nav.mdAudit', permission: 'master_data.audit', tab: 'audit' },
       },
       {
+        path: 'assets',
+        name: 'assets',
+        component: () => import('../views/AssetsView.vue'),
+        meta: { titleKey: 'nav.assets', permission: 'asset_management.view' },
+      },
+      {
         path: 'access-management/roles',
         name: 'access-management-roles',
         component: () => import('../views/AccessManagementView.vue'),

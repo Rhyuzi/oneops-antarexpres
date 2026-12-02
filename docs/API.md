@@ -193,6 +193,46 @@ Sensitive keys (password, hash, token, secret, cookie, session, authorization,
 api key, credential …) are redacted recursively before storage and again on
 read.
 
+## Asset Management — Mobil & Gudang (migration 018)
+
+Session + `asset_management.view` (read) / `asset_management.manage` (write). Super Admin bypasses.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/api/assets/meta` | view | `{ canManage, options: {roles, users}, defaultRecipients, window, slots }` — picker options only for managers; `super_admin` (role and users) never offered |
+| GET | `/api/assets` | view | `?type=mobil\|gudang&ownership=sewa\|milik&due=reminder\|critical\|expired\|active\|no_date&search=&page=&pageSize=` → `{ rows, total, page, pages, counts, today }`. Search covers vendor, No Pol (spaces ignored) and location |
+| GET | `/api/assets/:id` | view | asset + its own `recipients` |
+| POST | `/api/assets` | manage | `{ vendor_name, asset_type, plate_no, location, ownership, start_date, end_date, notes, recipient_mode: 'default'\|'custom', recipients: { roles: [names], users: [ids] } }` → 201 |
+| PUT | `/api/assets/:id` | manage | same body |
+| DELETE | `/api/assets/:id` | manage | its reminders are deleted with it (FK cascade) |
+| PUT | `/api/assets/recipients/default` | manage | `{ roles, users }` — global default list |
+
+Rules: No Pol required for Mobil (normalised upper-case), always `null` for Gudang. Sewa requires
+`start_date` + `end_date` (end ≥ start). `due_status`: `owned` (Milik), `no_date`, `expired` (<0 days),
+`critical` (0–6), `reminder` (7–10 = H-10…H-7), `active` (>10). Errors return `{ code }`
+(`PLATE_INVALID`, `DATES_REQUIRED`, `DATE_ORDER`, `SUPER_ADMIN_IMPLICIT`, `RECIPIENTS_REQUIRED`, …).
+Audit: `asset.created | asset.updated | asset.deleted | asset.default_recipients_updated` (module Asset Management, before/after).
+
+### Lease reminders (sent by "System")
+
+Session only (recipients such as Finance need no asset permission).
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/lease-reminders` | today's active reminders of the user, one per asset (latest slot): `{ id, asset_id, vendor_name, asset_type, plate_no, location, end_date, days_left, slot, unread, age_seconds, source: 'system' }` |
+| POST | `/api/lease-reminders/read` | `{ ids }` mark read |
+| POST | `/api/lease-reminders/:id/dismiss` | close (×) for this user only; asset unchanged; 404 for someone else's reminder; closing twice → `closed: 0` |
+
+- Window: Sewa assets with `7 ≤ end_date − today(WIB) ≤ 10`.
+- Recipients: the asset's custom roles/users, else the global default; Super Admins always. Re-checked on every read.
+- Triggers: login (also when the list is opened) + 10:00 / 12:00 / 15:00 WIB. An in-process timer
+  (unref'd, `stopScheduler()`) plus a catch-up on every read, for workers that were asleep at slot time.
+  `LEASE_REMINDER_SCHEDULER=off` disables the timer.
+- Idempotency: `UNIQUE (asset_id, user_id, due_date, reminder_day, slot)` + `INSERT IGNORE`. Multiple
+  Passenger workers or restarts never duplicate a slot.
+- UI: floating card on every signed-in page (incl. `/no-access`). Same feed style as Delete requests,
+  "System" avatar, × per reminder. No bell icon.
+
 ## Number Rechecking
 
 | Method | Path | Auth |

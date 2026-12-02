@@ -47,6 +47,10 @@ const ACTIONS = {
   DELETE_REQUEST_CREATED: "delete_request.created",
   DELETE_REQUEST_APPROVED: "delete_request.approved",
   DELETE_REQUEST_REJECTED: "delete_request.rejected",
+  ASSET_CREATED: "asset.created",
+  ASSET_UPDATED: "asset.updated",
+  ASSET_DELETED: "asset.deleted",
+  ASSET_DEFAULT_RECIPIENTS: "asset.default_recipients_updated",
   FOLDER_UPDATE: "folder.update",
   FOLDER_RENAME: "folder.rename",
   FOLDER_MOVE: "folder.move",
@@ -75,6 +79,7 @@ const MODULE_LABELS = {
   number_rechecking: "Number Rechecking",
   loader: "3PL Loader",
   master_data: "Master Data",
+  asset_management: "Asset Management",
   system: "System",
   other: "Other",
 };
@@ -99,6 +104,7 @@ const MODULE_RULES = [
   ["recheck.*", "number_rechecking"],
   ["loader.*", "loader"],
   ["master_data.*", "master_data"],
+  ["asset.*", "asset_management"],
   ["smtp.*", "system"],
 ].map(([pattern, module]) => ({
   prefix: pattern.endsWith("*"),
@@ -313,6 +319,10 @@ function describe(action, d, entityId) {
     case "master_data.update": return `Master Data: updated ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;
     case "master_data.delete": return `Master Data: deleted ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;
     case "master_data.import": return `Master Data: imported ${x.entity_label || x.entity || "records"}${x.file ? ` from "${x.file}"` : ""}`;
+    case "asset.created": return `Created asset "${x.label || entityId}"${x.ownership ? ` (${x.ownership === "sewa" ? "Sewa" : "Milik"})` : ""}`;
+    case "asset.updated": return `Updated asset "${x.label || entityId}"${Array.isArray(x.fields) && x.fields.length ? ` (${x.fields.join(", ")})` : ""}`;
+    case "asset.deleted": return `Deleted asset "${x.label || entityId}"`;
+    case "asset.default_recipients_updated": return `Changed default lease reminder recipients (roles: ${list(x.roles)}; users: ${list(x.users)})`;
     case "smtp.verify": return `Verified SMTP connection (${x.ok ? "ok" : "failed"})`;
     case "smtp.test_email": return `Sent SMTP test email${x.recipient ? ` to ${x.recipient}` : ""} (${x.result || "?"})`;
     default: return String(action || "").replace(/[._]/g, " ");

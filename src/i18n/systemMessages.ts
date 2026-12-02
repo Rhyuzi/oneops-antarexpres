@@ -12,6 +12,25 @@ import { t, type MessageKey, type MessageParams } from './index'
 import { en } from './locales/en'
 
 const EXACT: Record<string, MessageKey> = {
+  // Asset Management + lease reminders (server/assets, server/routes/assets.js, leaseReminders.js)
+  'Vendor name must be 2–150 characters': 'errors.server.assetVendorInvalid',
+  'Asset type must be Mobil or Gudang': 'errors.server.assetTypeInvalid',
+  'No Pol is required for Mobil (letters, digits, spaces; max 20)': 'errors.server.assetPlateInvalid',
+  'Location must be 2–200 characters': 'errors.server.assetLocationInvalid',
+  'Ownership must be Sewa or Milik': 'errors.server.assetOwnershipInvalid',
+  'Dates must be valid (YYYY-MM-DD)': 'errors.server.assetDateInvalid',
+  'Lease start and end dates are required for Sewa': 'errors.server.assetDatesRequired',
+  'Lease end date must be on or after the start date': 'errors.server.assetDateOrder',
+  'Super Admin always receives reminders and cannot be selected': 'errors.server.assetSuperImplicit',
+  'One or more selected users do not exist or are inactive': 'errors.server.assetUserUnknown',
+  'Choose at least one role or user to notify': 'errors.server.assetRecipientsRequired',
+  'Recipient mode must be default or custom': 'errors.server.assetRecipientModeInvalid',
+  'Invalid filter': 'errors.server.assetFilterInvalid',
+  'Asset not found': 'errors.server.assetNotFound',
+  'Asset tables are missing. Run database migration 018': 'errors.server.assetTablesMissing',
+  'Asset request failed': 'errors.server.assetFailed',
+  'Reminder not found': 'errors.server.reminderNotFound',
+  'Reminder request failed': 'errors.server.reminderFailed',
   'A file with that name already exists in the target folder': 'errors.server.fileExistsTarget',
   'A file with that name already exists in this folder': 'errors.server.fileExistsHere',
   'A folder with that name already exists here': 'errors.server.folderExistsHere',

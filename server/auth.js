@@ -371,6 +371,9 @@ async function handleLogin(req, res) {
     metadata: { username: user.username },
   });
 
+  // Lease reminder login trigger (best-effort; missing tables / errors never block login).
+  require("./assets/leaseReminder").onLogin(user.id).catch(() => {});
+
   res.setHeader("Set-Cookie", sessionCookie(token));
   // A new sign-in always starts with all assigned roles (no active role).
   if (full) applyActiveRole(full, null);

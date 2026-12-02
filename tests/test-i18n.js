@@ -122,6 +122,8 @@ test("untranslated (identical) values are only product names / technical terms",
     "Kota", "KOTA PENGIRIM",
     // Resi issue notes: list separator, the same in both languages.
     " | ",
+    // Asset Management: "Vendor - Mobil" label format, No Pol, H-n countdown and the "System" sender (spec terms).
+    "{vendor} - {type}", "No Pol", "H-{days}", "System",
   ]);
   const same = Object.keys(enLeaves).filter((k) => enLeaves[k] === idLeaves[k] && !ALLOWED.has(enLeaves[k]));
   assert.deepStrictEqual(same, [], `identical values need translation or an ALLOWED entry: ${same.join(", ")}`);

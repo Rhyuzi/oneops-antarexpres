@@ -12,6 +12,7 @@ import {
   MapPinned,
   ScanSearch,
   ScrollText,
+  Truck,
   Wand2,
   ShieldCheck,
   Users,
@@ -91,6 +92,11 @@ const navGroups = computed(() => {
       { name: 'master-data-audit', label: 'nav.mdAudit', icon: History, permission: 'master_data.audit' },
     ]
     groups.push({ label: 'nav.masterData', items: mdItems })
+  }
+
+  // ASSETS: cars + warehouses, leases and expiry reminders.
+  if (authStore.can('asset_management.view')) {
+    groups.push({ label: 'nav.assetGroup', items: [{ name: 'assets', label: 'nav.assets', icon: Truck, permission: 'asset_management.view' }] })
   }
 
   // ACCESS MANAGEMENT: Roles & Permissions is super-admin only; Account

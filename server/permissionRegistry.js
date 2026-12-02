@@ -251,6 +251,22 @@ const PERMISSIONS = [
     description: "See who changed which reference record, with before/after values",
   },
 
+  // --- Asset Management (Mobil & Gudang) + lease reminders ---------------------
+  {
+    key: "asset_management.view",
+    module: "asset_management",
+    feature: "Access module",
+    action: "view",
+    description: "Open Asset Management and browse cars / warehouses (read-only)",
+  },
+  {
+    key: "asset_management.manage",
+    module: "asset_management",
+    feature: "Manage assets",
+    action: "manage",
+    description: "Create, edit and delete assets and set lease reminder recipients",
+  },
+
   // --- Audit Trail (read-only by design: no create/edit/delete keys) ----------
   {
     key: "audit_trail.view",
@@ -271,6 +287,7 @@ const MODULE_LABELS = {
   audit_trail: "Audit Trail",
   loader: "3PL Loader",
   master_data: "Master Data",
+  asset_management: "Asset Management",
 };
 
 function isValidKey(key) {
