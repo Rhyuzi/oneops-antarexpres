@@ -122,6 +122,17 @@ test("untranslated (identical) values are only product names / technical terms",
     "Kota", "KOTA PENGIRIM",
     // Resi issue notes: list separator, the same in both languages.
     " | ",
+    // Insentif: module name and the INSENTIF workbook column / sheet terms, identical in both languages.
+    "Insentif", "INSENTIF", "INSENTIF COORD", "INSENTIF ASSCORD", "INSENTIF COD", "DISTRIC COORD", "SLA_PERFORMANCE",
+    "COD_TRANSFERRED", "GRANULAR_AREA", "BREAKDOWN {code}", "Grand Total", "Total", "Gerai", "Tier", "Tier {n}", "Fee",
+    "Fee (Rp)", "SLA ≥ (%) → Rp", "{count} gerai",
+    // Data Karyawan: module name, Finance column names and domain terms, identical in both languages.
+    "Data Karyawan", "NO INDUK KARYAWAN", "NAMA KARYAWAN", "NAMA CABANG", "Cabang", "Gerai/HUB", "Bulk upload",
+    "bulk upload", "Valid", "valid", "Hub: {hub} · Wilayah: {wilayah}",
+    // Employee detail form: Indonesian administrative / banking terms used as-is.
+    "Detail", "Bank", "Kabupaten / Kota",
+    // Hold Pembayaran: status label and category used as-is by Finance.
+    "HOLD", "Fraud",
   ]);
   const same = Object.keys(enLeaves).filter((k) => enLeaves[k] === idLeaves[k] && !ALLOWED.has(enLeaves[k]));
   assert.deepStrictEqual(same, [], `identical values need translation or an ALLOWED entry: ${same.join(", ")}`);
@@ -178,6 +189,11 @@ function serverMessages() {
     const re = /message:\s*\n?\s*"((?:[^"\\]|\\.)+)"/g;
     let m;
     while ((m = re.exec(src))) out.add(m[1].replace(/\\"/g, '"'));
+    // Data Karyawan: user-facing errors are thrown as fail("…") / new EmployeeError("…").
+    if (/[\\/]employees(\.js|[\\/])/.test(f)) {
+      const re2 = /(?:\bfail|new EmployeeError)\(\s*"((?:[^"\\]|\\.)+)"/g;
+      while ((m = re2.exec(src))) out.add(m[1].replace(/\\"/g, '"'));
+    }
   }
   return [...out];
 }
@@ -223,6 +239,13 @@ const DYNAMIC_SAMPLES = [
   "Kota_Tujuan must be at least 3 characters.",
   "Unknown wilayah — it must exist in the kodepos reference.",
   "Authorization failed — token is invalid or expired.",
+  // Data Karyawan (template-literal messages)
+  "The file has more than 5000 employee rows.",
+  "NAMA KARYAWAN may be at most 150 characters.",
+  "NAMA CABANG may be at most 150 characters.",
+  "NAMA DEPARTEMEN may be at most 150 characters.",
+  "This hub belongs to wilayah Tasikmalaya (DEST CODE TSI).",
+  "Payment blocked: 2 employee(s) are on payment hold.",
 ];
 
 test("every static server message is recognised", () => {

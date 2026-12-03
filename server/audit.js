@@ -47,6 +47,23 @@ const ACTIONS = {
   DELETE_REQUEST_CREATED: "delete_request.created",
   DELETE_REQUEST_APPROVED: "delete_request.approved",
   DELETE_REQUEST_REJECTED: "delete_request.rejected",
+  INCENTIVE_CALCULATED: "incentive.calculated",
+  INCENTIVE_EXPORTED: "incentive.exported",
+  INCENTIVE_SETTINGS_UPDATED: "incentive.settings_updated",
+  EMPLOYEE_CREATED: "employee.created",
+  EMPLOYEE_UPDATED: "employee.updated",
+  EMPLOYEE_DELETED: "employee.deleted",
+  EMPLOYEE_BULK_UPLOADED: "employee.bulk_uploaded",
+  EMPLOYEE_DETAIL_SUBMITTED: "employee.detail_submitted",
+  EMPLOYEE_DETAIL_REOPENED: "employee.detail_reopened",
+  EMPLOYEE_PAYMENT_HOLD_PLACED: "employee.payment_hold_placed",
+  EMPLOYEE_PAYMENT_HOLD_RELEASED: "employee.payment_hold_released",
+  EMPLOYEE_PAYMENT_RECAP_EXPORTED: "employee.payment_recap_exported",
+  EMPLOYEE_BRANCH_CREATED: "employee.branch_created",
+  EMPLOYEE_BRANCH_UPDATED: "employee.branch_updated",
+  EMPLOYEE_BRANCH_DELETED: "employee.branch_deleted",
+  EMPLOYEE_DEPARTMENT_CREATED: "employee.department_created",
+  EMPLOYEE_DEPARTMENT_DELETED: "employee.department_deleted",
   FOLDER_UPDATE: "folder.update",
   FOLDER_RENAME: "folder.rename",
   FOLDER_MOVE: "folder.move",
@@ -75,6 +92,8 @@ const MODULE_LABELS = {
   number_rechecking: "Number Rechecking",
   loader: "3PL Loader",
   master_data: "Master Data",
+  incentive: "Insentif",
+  employee: "Data Karyawan",
   system: "System",
   other: "Other",
 };
@@ -99,6 +118,8 @@ const MODULE_RULES = [
   ["recheck.*", "number_rechecking"],
   ["loader.*", "loader"],
   ["master_data.*", "master_data"],
+  ["incentive.*", "incentive"],
+  ["employee.*", "employee"],
   ["smtp.*", "system"],
 ].map(([pattern, module]) => ({
   prefix: pattern.endsWith("*"),
@@ -287,12 +308,12 @@ function describe(action, d, entityId) {
     case "folder.move": return x.to_path ? `Moved folder "${x.name || entityId}" from "${x.from_path}" to "${x.to_path}"` : `Moved folder "${x.name || entityId}"`;
     case "folder.delete": return `Deleted folder "${x.name || entityId}"${x.folders_deleted > 1 ? ` (${x.folders_deleted} folder(s) incl. subfolders)` : ""}${x.files_deleted ? `, ${x.files_deleted} file(s)` : ""}${x.r2_failed ? ` — ${x.r2_failed} storage object(s) queued for cleanup` : ""}`;
     case "permission.update": return `Changed folder permissions of "${x.folder || entityId}"`;
-    case "file.upload": return `Uploaded "${x.file_name || entityId}"${x.source === "drop" ? " (drag & drop)" : x.source === "paste" ? " (paste)" : ""}`;
+    case "file.upload": return `Uploaded "${x.file_name || entityId}"${x.source === "drop" ? " (drag & drop)" : x.source === "paste" ? " (paste)" : x.source === "employee_form" ? " (employee detail form)" : ""}`;
     case "file.download": return `Downloaded "${x.file_name || entityId}"`;
     case "file.preview": return `Previewed "${x.file_name || entityId}"`;
     case "file.rename": return `Renamed file "${x.from || ""}" → "${x.to || ""}"`;
     case "file.move": return x.to_path ? `Moved file "${x.file_name || entityId}" from "${x.from_path}" to "${x.to_path}"` : `Moved file "${x.file_name || entityId}"`;
-    case "file.delete": return `Deleted file "${x.file_name || entityId}"`;
+    case "file.delete": return `Deleted file "${x.file_name || entityId}"${x.source === "employee_form_replace" ? " (replaced by a new upload in the employee detail form)" : ""}`;
     case "recheck.credentials_rejected": return `SiCepat rejected the configured credentials (HTTP ${x.upstream_status || "?"})`;
     case "loader.resi_checked": return `Checked resi list${x.file ? ` "${x.file}"` : ""}${x.rows !== undefined ? ` (${x.rows} resi, ${x.with_issues || 0} with issues)` : ""}`;
     case "loader.processed": return `Generated loader file${x.template ? ` from "${x.template}"` : ""}${x.rows ? ` (${x.rows} rows)` : ""}`;
@@ -313,6 +334,23 @@ function describe(action, d, entityId) {
     case "master_data.update": return `Master Data: updated ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;
     case "master_data.delete": return `Master Data: deleted ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;
     case "master_data.import": return `Master Data: imported ${x.entity_label || x.entity || "records"}${x.file ? ` from "${x.file}"` : ""}`;
+    case "incentive.calculated": return `Calculated incentive${x.period ? ` ${x.period}` : ""} from "${x.file || "?"}" (${x.gerai || 0} gerai${Array.isArray(x.areas) && x.areas.length ? `: ${x.areas.join(", ")}` : ""})`;
+    case "incentive.exported": return `Exported "${x.output || "INSENTIF.xlsx"}" from "${x.file || "?"}" (${x.gerai || 0} gerai)`;
+    case "incentive.settings_updated": return `Changed incentive settings (${x.coordinators || 0} district coordinator(s), ${x.asscord || 0} ASSCORD gerai${Array.isArray(x.kpi_areas) && x.kpi_areas.length ? `, KPI matrix: ${x.kpi_areas.join(", ")}` : ""})`;
+    case "employee.created": return `Created employee "${x.nik || entityId || "?"}"${x.branch ? ` in ${x.branch}` : ""}${x.department ? ` (${x.department})` : ""}`;
+    case "employee.updated": return `Updated employee "${x.nik || entityId || "?"}"${x.branch ? ` (${x.branch}${x.department ? `, ${x.department}` : ""})` : ""}`;
+    case "employee.deleted": return `Deleted employee "${x.nik || entityId || "?"}"${x.branch ? ` of ${x.branch}` : ""}`;
+    case "employee.detail_submitted": return `Employee "${x.nik || entityId || "?"}"${x.name ? ` (${x.name})` : ""} ${x.resubmitted ? "re-submitted" : "submitted"} the detail form — KTP/KK in "${x.folder || "?"}"`;
+    case "employee.detail_reopened": return `Reopened the detail form of employee "${x.nik || entityId || "?"}"`;
+    case "employee.payment_hold_placed": return `Put the payments of employee "${x.nik || entityId || "?"}"${x.name ? ` (${x.name})` : ""} on HOLD (${x.category || "?"})`;
+    case "employee.payment_hold_released": return `Released the payment hold of employee "${x.nik || entityId || "?"}"${x.name ? ` (${x.name})` : ""}`;
+    case "employee.payment_recap_exported": return `Exported the employee payment recap (${x.payable || 0} payable, ${x.held || 0} on hold, ${x.incomplete || 0} incomplete)`;
+    case "employee.bulk_uploaded": return `Bulk uploaded employees from "${x.file || "?"}" (${x.inserted || 0} added, ${x.invalid || 0} invalid row(s)${Array.isArray(x.created_branches) && x.created_branches.length ? `, ${x.created_branches.length} new cabang` : ""}${x.created_departments ? `, ${x.created_departments} new department(s)` : ""})`;
+    case "employee.branch_created": return `Mapped cabang "${x.branch || "?"}" to hub ${x.hub || "?"} (${x.wilayah || "?"})`;
+    case "employee.branch_updated": return `Changed cabang "${x.branch || "?"}" → hub ${x.hub || "?"} (${x.wilayah || "?"})${x.employees ? `, ${x.employees} employee(s) moved along` : ""}`;
+    case "employee.branch_deleted": return `Deleted cabang "${x.branch || "?"}"`;
+    case "employee.department_created": return `Added department "${x.department || "?"}" to cabang "${x.branch || "?"}"`;
+    case "employee.department_deleted": return `Deleted department "${x.department || "?"}" of cabang "${x.branch || "?"}"`;
     case "smtp.verify": return `Verified SMTP connection (${x.ok ? "ok" : "failed"})`;
     case "smtp.test_email": return `Sent SMTP test email${x.recipient ? ` to ${x.recipient}` : ""} (${x.result || "?"})`;
     default: return String(action || "").replace(/[._]/g, " ");

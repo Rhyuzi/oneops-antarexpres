@@ -132,7 +132,7 @@ async function main() {
     // Deleting a wilayah that still has cust IDs / kota is refused (FK RESTRICT).
     await go('/ops/master-data/wilayah', `document.body.innerText.includes('Tasikmalaya')`, 'wilayah tab')
     await ev(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Delete — Garut').click()`)
-    await waitFor(`document.body.innerText.includes('This wilayah still has cust IDs or kota. Delete those first.')`, 'FK refusal shown')
+    await waitFor(`document.body.innerText.includes('This wilayah still has cust IDs, kota or employee cabang. Delete or move those first.')`, 'FK refusal shown')
     await shot('wilayah')
   })
 

@@ -14,6 +14,7 @@ import {
   ScrollText,
   Wand2,
   ShieldCheck,
+  BadgeDollarSign,
   Users,
   LogOut,
   Menu,
@@ -21,6 +22,7 @@ import {
   PanelLeftOpen,
   UserCog,
   X,
+  IdCard,
 } from 'lucide-vue-next'
 import { authStore } from '../stores/auth'
 import LoadingButton from '../components/LoadingButton.vue'
@@ -74,6 +76,8 @@ const navGroups = computed(() => {
         { name: 'data-warrior', label: 'nav.dataWarrior', icon: Database, permission: 'data_warrior.view' },
         { name: 'number-rechecking', label: 'nav.numberRechecking', icon: ScanSearch, permission: 'number_rechecking.view' },
         { name: 'kodepos-loader', label: 'nav.kodeposLoader', icon: Wand2, permission: 'loader.view' },
+        { name: 'incentive', label: 'nav.incentive', icon: BadgeDollarSign, permission: 'incentive.view' },
+        { name: 'employees', label: 'nav.employees', icon: IdCard, permission: 'employee.view' },
       ],
     },
   ]

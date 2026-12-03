@@ -117,8 +117,9 @@ test("seed never overwrites edited values; rollback drops children before the pa
 section("Master Data validators (wilayah / cust-id / wilayah-kota)");
 test("wilayah: name ≥ 3, kodepos code must exist in the kodepos reference (or be empty)", () => {
   assert.deepStrictEqual(md.validateWilayah({ name: "  Kab.  Bogor ", kodepos_wilayah: "subang", nama_pengirim_base: "" }, ["SUBANG", "TASIK"]), {
-    name: "Kab. Bogor", name_key: "kabbogor", kodepos_wilayah: "SUBANG", nama_pengirim_base: null,
+    name: "Kab. Bogor", name_key: "kabbogor", kodepos_wilayah: "SUBANG", nama_pengirim_base: null, dest_code: null,
   });
+  assert.strictEqual(md.validateWilayah({ name: "Tasikmalaya", dest_code: " tsi " }, []).dest_code, "TSI", "DATAHUB dest code (Insentif)");
   assert.strictEqual(md.validateWilayah({ name: "Bogor" }, []).kodepos_wilayah, null);
   throwsCode(() => md.validateWilayah({ name: "Bo" }, []), "WILAYAH_NAME_INVALID");
   throwsCode(() => md.validateWilayah({ name: "Bogor", kodepos_wilayah: "BOGOR" }, ["SUBANG"]), "WILAYAH_UNKNOWN");

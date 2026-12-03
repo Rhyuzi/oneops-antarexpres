@@ -251,6 +251,87 @@ const PERMISSIONS = [
     description: "See who changed which reference record, with before/after values",
   },
 
+  // --- Insentif (KPI Subcon SiCepat → INSENTIF workbook) -----------------------
+  {
+    key: "incentive.view",
+    module: "incentive",
+    feature: "Access module",
+    action: "view",
+    description: "Open Insentif, upload a KPI Subcon file and preview the incentive calculation",
+  },
+  {
+    key: "incentive.export",
+    module: "incentive",
+    feature: "Export incentive workbook",
+    action: "export",
+    description: "Download the INSENTIF .xlsx (Query result, INSENTIF, BREAKDOWN, MATRICS)",
+  },
+  {
+    key: "incentive.manage_settings",
+    module: "incentive",
+    feature: "Manage incentive settings",
+    action: "manage",
+    description: "Edit the KPI matrix, area schemes, district coordinators and assistant coordinators",
+  },
+
+  // --- Data Karyawan (migration 020) -----------------------------------------
+  {
+    key: "employee.view",
+    module: "employee",
+    feature: "Access module",
+    action: "view",
+    description: "Open Data Karyawan and browse employees with their cabang, department, hub and wilayah",
+  },
+  {
+    key: "employee.create",
+    module: "employee",
+    feature: "Create & bulk upload employees",
+    action: "create",
+    description: "Add one employee or bulk upload the Finance employee file (.xlsx/.csv)",
+  },
+  {
+    key: "employee.edit",
+    module: "employee",
+    feature: "Edit employees",
+    action: "edit",
+    description: "Change an employee's NIK, name, cabang and department",
+  },
+  {
+    key: "employee.delete",
+    module: "employee",
+    feature: "Delete employees",
+    action: "delete",
+    description: "Delete employees",
+  },
+  {
+    key: "employee.view_detail",
+    module: "employee",
+    feature: "View employee details & KTP/KK",
+    action: "view",
+    description: "See the details employees submitted (address, contact, bank account) and open their KTP / KK photos",
+  },
+  {
+    key: "employee.payment_hold",
+    module: "employee",
+    feature: "Hold employee payments",
+    action: "manage",
+    description: "Place or release a payment hold (fraud / problem); held employees are blocked from every payment",
+  },
+  {
+    key: "employee.payment_recap",
+    module: "employee",
+    feature: "Payment recap",
+    action: "export",
+    description: "See and download the payment recap: payable employees with bank accounts, held and incomplete ones",
+  },
+  {
+    key: "employee.manage_master",
+    module: "employee",
+    feature: "Manage cabang & departments",
+    action: "manage",
+    description: "Map NAMA CABANG to an existing hub/wilayah and manage the departments of each cabang",
+  },
+
   // --- Audit Trail (read-only by design: no create/edit/delete keys) ----------
   {
     key: "audit_trail.view",
@@ -271,6 +352,8 @@ const MODULE_LABELS = {
   audit_trail: "Audit Trail",
   loader: "3PL Loader",
   master_data: "Master Data",
+  incentive: "Insentif",
+  employee: "Data Karyawan",
 };
 
 function isValidKey(key) {

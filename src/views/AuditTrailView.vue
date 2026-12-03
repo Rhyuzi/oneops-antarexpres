@@ -124,6 +124,8 @@ const MODULE_CHIP: Record<string, string> = {
   access_management: 'bg-amber-100 text-amber-700',
   data_warrior: 'bg-emerald-100 text-emerald-700',
   number_rechecking: 'bg-fuchsia-100 text-fuchsia-700',
+  incentive: 'bg-lime-100 text-lime-800',
+  employee: 'bg-teal-100 text-teal-800',
   system: 'bg-slate-200 text-slate-700',
 }
 function moduleChip(m: string): string {

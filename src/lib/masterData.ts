@@ -124,6 +124,7 @@ ENTITIES.wilayah = {
   columns: [
     { key: 'name', label: 'masterData.mw.name' },
     { key: 'kodepos_wilayah', label: 'masterData.mw.kodeposWilayah', mono: true },
+    { key: 'dest_code', label: 'masterData.mw.destCode', mono: true },
     { key: 'nama_pengirim_base', label: 'masterData.mw.namaPengirimBase', empty: 'masterData.mw.baseDefault' },
     { key: 'cust_id_non_cod', label: 'masterData.cust.nonCod', mono: true, empty: 'masterData.mw.noCustId' },
     { key: 'cust_id_cod', label: 'masterData.cust.cod', mono: true, empty: 'masterData.mw.noCustId' },
@@ -132,6 +133,7 @@ ENTITIES.wilayah = {
   fields: [
     { key: 'name', label: 'masterData.mw.name', required: true, maxlength: 100 },
     { key: 'kodepos_wilayah', label: 'masterData.mw.kodeposWilayah', type: 'wilayah' },
+    { key: 'dest_code', label: 'masterData.mw.destCode', maxlength: 20, placeholder: 'masterData.mw.destCodePlaceholder' },
     { key: 'nama_pengirim_base', label: 'masterData.mw.namaPengirimBase', maxlength: 150, placeholder: 'masterData.mw.basePlaceholder' },
   ],
   filters: [],

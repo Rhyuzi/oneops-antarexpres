@@ -29,6 +29,9 @@ const emailAdminRouter = require("./routes/emailAdmin");
 const auditTrailRouter = require("./routes/auditTrail");
 const loaderRouter = require("./routes/loader");
 const masterDataRouter = require("./routes/masterData");
+const incentiveRouter = require("./routes/incentive");
+const employeesRouter = require("./routes/employees");
+const employeeDetailPublicRouter = require("./routes/employeeDetailPublic");
 const { auditHealth } = require("./audit");
 
 const app = express();
@@ -40,7 +43,7 @@ app.disable("x-powered-by");
 // so anonymous clients can never make the server parse large bodies.
 const jsonDefault = express.json({ limit: "1mb" });
 // Loader / Master Data mount their own (larger) JSON parser after auth: Excel files travel as base64.
-app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/master-data/") ? next() : jsonDefault(req, res, next)));
+app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/master-data/") || req.path.startsWith("/api/incentive/") || req.path.startsWith("/api/employees") || req.path.startsWith("/api/public/employee-detail/") ? next() : jsonDefault(req, res, next)));
 
 // The frontend is served same-origin (Vite dev proxy / production static),
 // so permissive CORS is unnecessary — removed from the original proxy.
@@ -89,6 +92,10 @@ app.post("/api/account/password", auth.requireAuth, auth.handleChangePassword);
 app.post("/api/auth/activate-account", auth.handleActivateAccount);
 app.post("/api/auth/forgot-password", auth.handleForgotPassword);
 app.post("/api/auth/reset-password", auth.handleResetPassword);
+// PUBLIC employee self-service detail form (no login): NIK check + signed token,
+// rate limits, lock after submit; parses its own bodies (4 KB, 30 MB only after
+// the token header was verified). See server/routes/employeeDetailPublic.js.
+app.use("/api/public/employee-detail", employeeDetailPublicRouter);
 
 // ---------------------------------------------------------------------------
 // Feature APIs
@@ -108,6 +115,10 @@ app.use("/api/audit-trail", auth.requireAuth, requirePermission("audit_trail.vie
 app.use("/api/loader", auth.requireAuth, requirePermission("loader.view"), express.json({ limit: "30mb" }), loaderRouter);
 // Master Data: loader reference tables CRUD + audit (master_data.view; .manage / .audit per route).
 app.use("/api/master-data", auth.requireAuth, requirePermission("master_data.view"), express.json({ limit: "30mb" }), masterDataRouter);
+// Insentif: KPI Subcon → INSENTIF workbook (incentive.view; .export / .manage_settings per route). Excel as base64.
+app.use("/api/incentive", auth.requireAuth, requirePermission("incentive.view"), express.json({ limit: "30mb" }), incentiveRouter);
+// Data Karyawan: create + bulk upload (employee.view; .create / .manage_master per route). Files as base64.
+app.use("/api/employees", auth.requireAuth, requirePermission("employee.view"), express.json({ limit: "30mb" }), employeesRouter);
 // Number Rechecking proxy. Its auth + module gates live ON the /awb-detail
 // route inside the router — never put middleware on a bare "/api" mount,
 // or it runs for every /api/* request (that bug blocked password reset).

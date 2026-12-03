@@ -30,6 +30,14 @@ const routes = [
     component: () => import('../views/ActivateAccountView.vue'),
     meta: { public: true, titleKey: 'titles.activateAccount' },
   },
+  // PUBLIC employee self-service detail form: no login, and also reachable
+  // while logged in (open: true skips the "logged-in users leave public pages" rule).
+  {
+    path: '/form-karyawan',
+    name: 'employee-detail-form',
+    component: () => import('../views/EmployeeDetailFormView.vue'),
+    meta: { public: true, open: true, titleKey: 'titles.employeeForm' },
+  },
   {
     path: '/',
     redirect: '/ops/data-warrior',
@@ -66,6 +74,18 @@ const routes = [
         name: 'kodepos-loader',
         component: () => import('../views/KodeposLoaderView.vue'),
         meta: { titleKey: 'nav.kodeposLoader', permission: 'loader.view' },
+      },
+      {
+        path: 'incentive',
+        name: 'incentive',
+        component: () => import('../views/IncentiveView.vue'),
+        meta: { titleKey: 'nav.incentive', permission: 'incentive.view' },
+      },
+      {
+        path: 'employees',
+        name: 'employees',
+        component: () => import('../views/EmployeesView.vue'),
+        meta: { titleKey: 'nav.employees', permission: 'employee.view' },
       },
       // Master Data — loader reference data CRUD (one route per tab).
       { path: 'master-data', redirect: { name: 'master-data-hubs' } },
@@ -182,6 +202,7 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.public) {
+    if (to.meta.open) return true
     // Logged-in users never see auth/lifecycle pages (except login → app).
     if (auth.state.user && to.name !== 'activate-account') {
       return { name: 'data-warrior' }

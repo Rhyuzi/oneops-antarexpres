@@ -168,6 +168,23 @@ async function presignDownload(objectKey, opts = {}) {
   });
 }
 
+/**
+ * Server-side upload of a small object already in memory (the employee
+ * self-service form: KTP / KK photos). The key is always server-generated.
+ */
+async function putObject(objectKey, body, contentType) {
+  await getClient().send(
+    new PutObjectCommand({
+      Bucket: config.r2.bucketName,
+      Key: objectKey,
+      Body: body,
+      ContentType: contentType || "application/octet-stream",
+      ContentLength: body.length,
+    })
+  );
+  return true;
+}
+
 /** Object body (readable stream) — server-side read for "Download all" (zip). */
 async function getObjectStream(objectKey) {
   const out = await getClient().send(new GetObjectCommand({ Bucket: config.r2.bucketName, Key: objectKey }));
@@ -248,6 +265,7 @@ module.exports = {
   objectExists,
   presignUpload,
   presignDownload,
+  putObject,
   getObjectStream,
   deleteObject,
   deleteObjects,

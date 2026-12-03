@@ -103,7 +103,9 @@ function validateWilayah(input, knownKodeposWilayah) {
     kodepos = (knownKodeposWilayah || []).find((w) => kotaKey(w) === kotaKey(code)) || null;
     if (!kodepos) throw invalid("Unknown wilayah — it must exist in the kodepos reference.", "WILAYAH_UNKNOWN");
   }
-  return { name, name_key: kotaKey(name), kodepos_wilayah: kodepos, nama_pengirim_base: orNull(text(i.nama_pengirim_base)) };
+  // DATAHUB DEST CODE (migration 019): links the wilayah to its gerai in loader_hub_kota (Insentif AREA).
+  const dest = text(i.dest_code, 20).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return { name, name_key: kotaKey(name), kodepos_wilayah: kodepos, nama_pengirim_base: orNull(text(i.nama_pengirim_base)), dest_code: dest || null };
 }
 
 const CUST_ID_RE = /^\d{1,15}$/;
@@ -270,16 +272,16 @@ ENTITIES.wilayah = {
   label: "wilayah",
   table: "master_wilayah",
   importable: false,
-  select: `SELECT x.id, x.name, x.kodepos_wilayah, x.nama_pengirim_base, c.cust_id_non_cod, c.cust_id_cod,
+  select: `SELECT x.id, x.name, x.kodepos_wilayah, x.dest_code, x.nama_pengirim_base, c.cust_id_non_cod, c.cust_id_cod,
                   (SELECT COUNT(*) FROM master_wilayah_kota k WHERE k.wilayah_id = x.id) AS kota_count,
                   x.updated_at, u.username AS updated_by
              FROM master_wilayah x
              LEFT JOIN master_cust_id c ON c.wilayah_id = x.id
              LEFT JOIN users u ON u.id = x.updated_by`,
-  search: ["x.name", "x.kodepos_wilayah", "x.nama_pengirim_base"],
+  search: ["x.name", "x.kodepos_wilayah", "x.dest_code", "x.nama_pengirim_base"],
   filters: {},
   order: "x.name",
-  snapshot: (r) => pick(r, ["name", "kodepos_wilayah", "nama_pengirim_base"]),
+  snapshot: (r) => pick(r, ["name", "kodepos_wilayah", "dest_code", "nama_pengirim_base"]),
   recordKey: (r) => r.name,
   async prepare(input) {
     return validateWilayah(input, await knownWilayah());
@@ -472,7 +474,11 @@ async function remove(name, id) {
     await query(`DELETE FROM ${e.table} WHERE id = ?`, [Number(id)]);
   } catch (err) {
     if (referenced(err)) {
-      throw new MasterDataError("This wilayah still has cust IDs or kota. Delete those first.", 409, "WILAYAH_IN_USE");
+      if (e.table === "master_wilayah") {
+        throw new MasterDataError("This wilayah still has cust IDs, kota or employee cabang. Delete or move those first.", 409, "WILAYAH_IN_USE");
+      }
+      // e.g. a gerai/HUB still used by an employee cabang (migration 020) or the incentive settings (019)
+      throw new MasterDataError("This record is still used by other data (employee cabang or incentive settings).", 409, "RECORD_IN_USE");
     }
     throw err;
   }

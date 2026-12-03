@@ -116,6 +116,16 @@ const config = {
     maxFileSize: int(env.R2_MAX_FILE_SIZE, 52428800), // 50 MB
   },
 
+  // --- Data Karyawan self-service form ----------------------------------------
+  employees: {
+    // Data Warrior folder path for employee documents (KTP / KK photos); one
+    // sub-folder per employee name is created inside it
+    // ("Archive/data karyawan/<Nama Karyawan>"). Earlier uploads went to
+    // "Archive/KTP/<Nama Karyawan>"; they stay readable because records point
+    // at their folder / file ids, never at this path.
+    documentFolderPath: env.EMPLOYEE_DOCUMENT_FOLDER || "Archive/data karyawan",
+  },
+
   // --- SMTP (cPanel mailbox) --------------------------------------------------
   smtp: {
     host: env.SMTP_HOST || "",
