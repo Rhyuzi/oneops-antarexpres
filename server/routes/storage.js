@@ -13,6 +13,7 @@ const crypto = require("crypto");
 const { config } = require("../config");
 const { query } = require("../db");
 const r2 = require("../r2");
+const { checkUploadSize, completionDeadline } = require("../uploadLimits");
 const {
   getRolesById,
   getFolderChain,
@@ -1393,16 +1394,13 @@ router.post("/files/upload-url", async (req, res) => {
       });
     }
 
+    // Any size up to the single-PUT ceiling (5 GiB); above the warning
+    // threshold (R2_MAX_FILE_SIZE, 50 MB) the upload goes on with largeFile: true.
+    const sizeCheck = checkUploadSize(fileSize, config.r2);
+    if (!sizeCheck.ok) {
+      return res.status(sizeCheck.status).json({ ok: false, message: sizeCheck.message });
+    }
     const size = Number(fileSize);
-    if (!Number.isFinite(size) || size <= 0) {
-      return res.status(400).json({ ok: false, message: "Invalid file size." });
-    }
-    if (size > config.r2.maxFileSize) {
-      return res.status(413).json({
-        ok: false,
-        message: `File exceeds the ${Math.round(config.r2.maxFileSize / 1048576)} MB limit.`,
-      });
-    }
 
     const mime = String(mimeType || "application/octet-stream").slice(0, 150);
     if (!config.upload.allowedMimePrefixes.some((p) => mime.startsWith(p))) {
@@ -1428,7 +1426,8 @@ router.post("/files/upload-url", async (req, res) => {
       m: mime,
       n: name,
       u: req.user.id,
-      e: Date.now() + config.r2.presignExpirySeconds * 1000,
+      // Finalizing may come long after the PUT started (big files, slow links).
+      e: completionDeadline(Date.now(), config.r2),
     });
     const uploadToken = crypto
       .createHmac("sha256", config.session.secret || "upload-bind")
@@ -1441,6 +1440,8 @@ router.post("/files/upload-url", async (req, res) => {
       objectKey,
       uploadToken,
       expiresIn: config.r2.presignExpirySeconds,
+      largeFile: sizeCheck.largeFile,
+      warnMb: sizeCheck.warnMb,
     });
   } catch (err) {
     return fail(res, err, err.status || 500);

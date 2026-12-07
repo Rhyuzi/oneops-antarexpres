@@ -1433,7 +1433,10 @@ function folderMenuId(f: StorageFolder): string {
             <div v-for="up in store.state.uploads" :key="up.id" class="flex items-center gap-3">
               <div class="min-w-0 flex-1">
                 <div class="mb-1 flex items-center justify-between text-xs">
-                  <span class="truncate font-medium text-slate-700">{{ up.name }}</span>
+                  <span class="truncate font-medium text-slate-700">
+                    {{ up.name }}
+                    <span v-if="up.large" class="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800" :title="t('storage.largeFileBadgeTitle')" data-testid="upload-large-badge">{{ t('storage.largeFileBadge', { size: formatBytes(up.size) }) }}</span>
+                  </span>
                   <span
                     :class="{
                       'text-emerald-600': up.status === 'done',

@@ -120,6 +120,8 @@ export interface UploadProgressItem {
   progress: number
   status: 'uploading' | 'finalizing' | 'done' | 'error'
   error?: string
+  /** Above the warning threshold (50 MB): uploaded anyway, flagged in the list. */
+  large?: boolean
 }
 
 export interface FilesResponse {
@@ -280,7 +282,7 @@ export async function requestUploadUrl(payload: {
   fileName: string
   fileSize: number
   mimeType: string
-}): Promise<{ uploadUrl: string; objectKey: string; uploadToken: string; expiresIn: number }> {
+}): Promise<{ uploadUrl: string; objectKey: string; uploadToken: string; expiresIn: number; largeFile?: boolean; warnMb?: number }> {
   const resp = await axios.post('/api/storage/files/upload-url', payload)
   return resp.data
 }

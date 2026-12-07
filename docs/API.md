@@ -211,5 +211,5 @@ Same behavior as the original proxy; the OneOps session requirement is new.
 | 404 | Folder or file not found (or deleted) |
 | 409 | Name collision with an existing folder/file |
 | 410 | Expired upload token |
-| 413 | File exceeds `R2_MAX_FILE_SIZE` |
+| 413 | File exceeds the upload ceiling (`R2_MAX_UPLOAD_SIZE`, max 5 GiB = one presigned PUT). Files above `R2_MAX_FILE_SIZE` (50 MB) are accepted; `upload-url` returns `largeFile: true` and the UI shows a warning |
 | 503 | Database or R2 unavailable / misconfigured |

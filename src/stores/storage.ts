@@ -16,7 +16,7 @@ import {
   FilesResponse,
   UploadProgressItem,
 } from '../lib/storageApi'
-import { t } from '../i18n'
+import { formatBytes, t } from '../i18n'
 import { apiErrorMessage, localizeMessage } from '../i18n/systemMessages'
 import { dirKey, planLocalUpload, type LocalEntry } from '../lib/localDrop'
 
@@ -31,7 +31,7 @@ export interface LocalUploadSummary {
 
 interface Toast {
   id: number
-  kind: 'success' | 'error' | 'info'
+  kind: 'success' | 'error' | 'info' | 'warning'
   message: string
 }
 
@@ -385,12 +385,17 @@ export const storageStore = {
       const item = state.uploads[state.uploads.length - 1]
 
       try {
-        const { uploadUrl, uploadToken } = await requestUploadUrl({
+        const { uploadUrl, uploadToken, largeFile, warnMb } = await requestUploadUrl({
           folderId,
           fileName: file.name,
           fileSize: file.size,
           mimeType: file.type || 'application/octet-stream',
         })
+        // Large files are allowed — warn (the threshold comes from the server) and go on.
+        if (largeFile) {
+          item.large = true
+          this.toast('warning', t('storage.largeFileWarning', { name: file.name, size: formatBytes(file.size), mb: warnMb ?? 50 }), 9000)
+        }
 
         await putFileToR2(uploadUrl, file, (pct) => {
           item.progress = pct

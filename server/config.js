@@ -113,7 +113,11 @@ const config = {
     forcePathStyle: bool(env.R2_FORCE_PATH_STYLE, true),
     publicUrl: (env.R2_PUBLIC_URL || "").replace(/\/+$/, ""),
     presignExpirySeconds: int(env.R2_PRESIGNED_URL_EXPIRY, 300),
-    maxFileSize: int(env.R2_MAX_FILE_SIZE, 52428800), // 50 MB
+    // Data Warrior uploads (server/uploadLimits.js): files above maxFileSize are
+    // NOT refused any more — the UI only warns (default 50 MB). The hard ceiling
+    // is maxUploadSize, capped at 5 GiB (largest single presigned PUT to R2).
+    maxFileSize: int(env.R2_MAX_FILE_SIZE, 52428800), // warning threshold, 50 MB
+    maxUploadSize: int(env.R2_MAX_UPLOAD_SIZE, 5 * 1024 * 1024 * 1024), // hard ceiling, 5 GiB
   },
 
   // --- Data Karyawan self-service form ----------------------------------------
