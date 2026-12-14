@@ -69,7 +69,11 @@ const config = {
     connectionLimit: int(env.DB_CONNECTION_LIMIT, 5),
     // cPanel users often cannot create a dedicated DB user; keep the
     // timezone predictable regardless of server defaults.
-    timezone: env.DB_TIMEZONE || "Z",
+    // App time zone = WIB (Asia/Jakarta, GMT+7). Every connection runs
+    // SET time_zone with it (server/db.js), so NOW() / CURRENT_TIMESTAMP and
+    // JS Date parameters are all stored as WIB wall time whatever the host's
+    // own zone is, and the UI reads every "YYYY-MM-DD HH:mm:ss" as WIB.
+    timezone: env.DB_TIMEZONE || "+07:00",
   },
 
   // --- Sessions -------------------------------------------------------------

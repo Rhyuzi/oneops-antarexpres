@@ -50,6 +50,11 @@ const ACTIONS = {
   INCENTIVE_CALCULATED: "incentive.calculated",
   INCENTIVE_EXPORTED: "incentive.exported",
   INCENTIVE_SETTINGS_UPDATED: "incentive.settings_updated",
+  OPS_IMPORTED: "ops.imported",
+  OPS_DATA_DELETED: "ops.data_deleted",
+  OPS_SESSION_CREATED: "ops.session_created",
+  OPS_SESSION_DELETED: "ops.session_deleted",
+  OPS_CHECKED: "ops.checked",
   EMPLOYEE_CREATED: "employee.created",
   EMPLOYEE_UPDATED: "employee.updated",
   EMPLOYEE_DELETED: "employee.deleted",
@@ -94,6 +99,7 @@ const MODULE_LABELS = {
   master_data: "Master Data",
   incentive: "Insentif",
   employee: "Data Karyawan",
+  ops: "Ops SLA Check",
   system: "System",
   other: "Other",
 };
@@ -120,6 +126,7 @@ const MODULE_RULES = [
   ["master_data.*", "master_data"],
   ["incentive.*", "incentive"],
   ["employee.*", "employee"],
+  ["ops.*", "ops"],
   ["smtp.*", "system"],
 ].map(([pattern, module]) => ({
   prefix: pattern.endsWith("*"),
@@ -337,6 +344,11 @@ function describe(action, d, entityId) {
     case "incentive.calculated": return `Calculated incentive${x.period ? ` ${x.period}` : ""} from "${x.file || "?"}" (${x.gerai || 0} gerai${Array.isArray(x.areas) && x.areas.length ? `: ${x.areas.join(", ")}` : ""})`;
     case "incentive.exported": return `Exported "${x.output || "INSENTIF.xlsx"}" from "${x.file || "?"}" (${x.gerai || 0} gerai)`;
     case "incentive.settings_updated": return `Changed incentive settings (${x.coordinators || 0} district coordinator(s), ${x.asscord || 0} ASSCORD gerai${Array.isArray(x.kpi_areas) && x.kpi_areas.length ? `, KPI matrix: ${x.kpi_areas.join(", ")}` : ""})`;
+    case "ops.imported": return `Imported LPB data from "${x.file || "?"}" (${x.saved || 0} resi${x.snapshot_date ? `, export of ${x.snapshot_date}` : ""}${x.session ? `; ${x.added || 0} added to list "${x.session}"` : ""})`;
+    case "ops.data_deleted": return `Deleted the imported LPB data (${x.resi || 0} resi${x.lists ? `, ${x.lists} checking list(s)` : ""})`;
+    case "ops.session_created": return `Created checking list "${x.name || entityId || "?"}" for ${x.hub || x.wilayah || "?"}`;
+    case "ops.session_deleted": return `Deleted checking list "${x.name || entityId || "?"}"`;
+    case "ops.checked": return `Checked ${x.checked || 0} resi for ${x.place || "?"} on ${x.reference_date || "?"} (${x.must_deliver || 0} must deliver, ${x.can_pending || 0} can be pending, ${x.mismatch || 0} wrong place)`;
     case "employee.created": return `Created employee "${x.nik || entityId || "?"}"${x.branch ? ` in ${x.branch}` : ""}${x.department ? ` (${x.department})` : ""}`;
     case "employee.updated": return `Updated employee "${x.nik || entityId || "?"}"${x.branch ? ` (${x.branch}${x.department ? `, ${x.department}` : ""})` : ""}`;
     case "employee.deleted": return `Deleted employee "${x.nik || entityId || "?"}"${x.branch ? ` of ${x.branch}` : ""}`;

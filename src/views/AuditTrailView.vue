@@ -13,7 +13,7 @@ import {
 } from 'lucide-vue-next'
 import axios from 'axios'
 import { useKeyedActions } from '../composables/useAsyncAction'
-import { formatDateTime, formatNumber, hasKey, locale, t, tn } from '../i18n'
+import { APP_UTC_OFFSET, formatDateTime, formatNumber, hasKey, locale, t, tn } from '../i18n'
 import { apiErrorMessage } from '../i18n/systemMessages'
 
 // --- types (mirror server/audit.js normalizeRecord) ---------------------------
@@ -91,10 +91,14 @@ const dateError = computed(() =>
 )
 
 // --- helpers ----------------------------------------------------------------------
-/** Local calendar day → epoch seconds at local midnight (server compares epochs). */
+/**
+ * Calendar day → epoch seconds at midnight WIB (the app time zone; the server
+ * compares epochs with FROM_UNIXTIME in its +07:00 session), whatever zone the
+ * browser is set to.
+ */
 function dayStart(value: string, plusDays = 0): number {
-  const [y, m, d] = value.split('-').map(Number)
-  return Math.floor(new Date(y, m - 1, d + plusDays).getTime() / 1000)
+  const midnight = Date.parse(`${value}T00:00:00${APP_UTC_OFFSET}`)
+  return Math.floor(midnight / 1000) + plusDays * 86400
 }
 
 function formatTime(iso: string | null): string {
@@ -126,6 +130,7 @@ const MODULE_CHIP: Record<string, string> = {
   number_rechecking: 'bg-fuchsia-100 text-fuchsia-700',
   incentive: 'bg-lime-100 text-lime-800',
   employee: 'bg-teal-100 text-teal-800',
+  ops: 'bg-orange-100 text-orange-800',
   system: 'bg-slate-200 text-slate-700',
 }
 function moduleChip(m: string): string {

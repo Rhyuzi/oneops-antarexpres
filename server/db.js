@@ -31,6 +31,24 @@ if (dbConfigured()) {
     connectTimeout: 10000,
     enableKeepAlive: true,
   });
+  // Session time zone = app time zone (WIB) on every new connection, so
+  // NOW() / CURRENT_TIMESTAMP defaults and TIMESTAMP columns follow WIB even on
+  // a host whose system zone is UTC. mysql2 runs it before the connection is
+  // handed out (commands on one connection run in order).
+  const sessionZone = sqlTimeZone(config.db.timezone);
+  pool.on("connection", (conn) => {
+    conn.query("SET time_zone = ?", [sessionZone], (err) => {
+      if (err) console.error("[db] could not set the session time zone:", err.code || err.message);
+    });
+  });
+}
+
+/** mysql2 timezone option → MySQL time_zone value ("Z" → "+00:00", "+07:00" stays). */
+function sqlTimeZone(tz) {
+  const s = String(tz || "").trim();
+  if (!s || s === "Z" || s.toLowerCase() === "utc") return "+00:00";
+  if (s.toLowerCase() === "local") return "SYSTEM";
+  return s;
 }
 
 /** True when the pool exists and a test query succeeds. */
@@ -65,4 +83,4 @@ async function query(sql, params) {
   }
 }
 
-module.exports = { pool, query, checkDb };
+module.exports = { pool, query, checkDb, sqlTimeZone };

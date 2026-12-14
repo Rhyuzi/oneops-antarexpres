@@ -82,6 +82,12 @@ const routes = [
         meta: { titleKey: 'nav.incentive', permission: 'incentive.view' },
       },
       {
+        path: 'ops-check',
+        name: 'ops-check',
+        component: () => import('../views/OpsCheckView.vue'),
+        meta: { titleKey: 'nav.opsCheck', permission: 'ops.view' },
+      },
+      {
         path: 'employees',
         name: 'employees',
         component: () => import('../views/EmployeesView.vue'),

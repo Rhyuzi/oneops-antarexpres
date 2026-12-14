@@ -95,12 +95,24 @@ async function main() {
   await waitFor(`location.pathname.startsWith('/ops/')`, 'login')
   const created = await api('POST', '/api/storage/folders', { name: ROOT_NAME })
   const rootId = created.json.folder.id
+  await api('POST', '/api/storage/folders', { name: 'jam-wib', parentId: rootId })
 
   try {
     await go('/ops/data-warrior', `[...document.querySelectorAll('p')].some((p) => p.innerText.trim() === ${JSON.stringify(ROOT_NAME)})`, 'data warrior')
     await ev(`[...document.querySelectorAll('[data-item-key]')].find((el) => el.querySelector('p')?.innerText.trim() === ${JSON.stringify(ROOT_NAME)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
     await waitFor(`!!document.querySelector('[data-testid="drop-zone"]') && document.body.innerText.includes(${JSON.stringify(ROOT_NAME)})`, 'inside the test folder')
     await sleep(400)
+
+    await test('times in WIB: a sub-folder created now shows the current WIB time (not 7 hours late)', async () => {
+      await ev(`document.querySelector('button[aria-label="List view"]').click()`) // the list shows dates
+      await waitFor(`[...document.querySelectorAll('[data-item-key]')].some((el) => el.querySelector('p')?.innerText.trim() === 'jam-wib')`, 'sub-folder card')
+      const shown = await ev(`[...document.querySelectorAll('[data-item-key]')].find((el) => el.querySelector('p')?.innerText.trim() === 'jam-wib').innerText`)
+      const wib = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit' })
+      const now = Date.now()
+      const ok = [-1, 0, 1, 2, 3].some((m) => shown.includes(wib.format(new Date(now - m * 60000))))
+      assert(ok, `sub-folder should show about ${wib.format(new Date(now))} WIB: ${shown.replace(/\s+/g, ' ')}`)
+      await shot('folder-time')
+    })
 
     await test('51 MB file: warning toast + "large" badge, the upload is NOT refused and finishes', async () => {
       await ev(`(() => { ${DROP} drop([new File([new Uint8Array(51 * 1024 * 1024)], 'arsip-besar.zip', { type: 'application/zip' })]) })()`)

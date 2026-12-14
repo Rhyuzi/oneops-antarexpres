@@ -12,6 +12,24 @@ import { t, type MessageKey, type MessageParams } from './index'
 import { en } from './locales/en'
 
 const EXACT: Record<string, MessageKey> = {
+  // Ops SLA Check (server/ops, server/routes/ops.js)
+  'Ops tables are missing. Run database migration 023': 'errors.server.opsTablesMissing',
+  'Ops request failed': 'errors.server.opsFailed',
+  'The file is larger than 60 MB': 'errors.server.opsFileSize',
+  'No "No Resi" column found in the file': 'errors.server.opsHeader',
+  'The file mixes day/month and month/day dates. Export it again without editing it': 'errors.server.opsDateOrder',
+  'The file has no valid resi': 'errors.server.opsNoRows',
+  'The file only has resi numbers, no SLA data. Open a list first to add them to it': 'errors.server.opsNoSlaData',
+  'Checking list not found': 'errors.server.opsListNotFound',
+  'Choose the wilayah you are working in': 'errors.server.opsWilayahRequired',
+  'The gerai does not belong to the chosen wilayah': 'errors.server.opsHubInvalid',
+  'Invalid reference date': 'errors.server.opsDateInvalid',
+  'Only the creator or a Super Admin can delete this list': 'errors.server.opsNotOwner',
+  'Deleting lists requires the Input & check resi permission': 'errors.server.opsDeleteListsForbidden',
+  'Type or paste at least one resi': 'errors.server.opsResiRequired',
+  'Resi not found on this list': 'errors.server.opsResiNotFound',
+  'The list is empty. Add or import resi first': 'errors.server.opsListEmpty',
+  'Adding resi to a list requires the Input & check resi permission': 'errors.server.opsAddForbidden',
   // Data Karyawan (server/employees, server/routes/employees.js)
   'Employee tables are missing. Run database migration 020': 'errors.server.empTablesMissing',
   'Employee request failed': 'errors.server.empFailed',
@@ -267,6 +285,8 @@ const EXACT: Record<string, MessageKey> = {
 type Pattern = { re: RegExp; key: MessageKey; params: (m: RegExpMatchArray) => MessageParams }
 
 const PATTERNS: Pattern[] = [
+  { re: /^The file has more than (\d+) rows$/, key: 'errors.server.opsTooManyRows', params: (m) => ({ max: m[1] }) },
+  { re: /^At most (\d+) resi can be pasted at once\. Import a file instead$/, key: 'errors.server.opsTooManyResi', params: (m) => ({ max: m[1] }) },
   { re: /^Payment blocked: (\d+) employee\(s\) are on payment hold$/, key: 'errors.server.empPaymentBlocked', params: (m) => ({ count: m[1] }) },
   { re: /^The file has more than (\d+) employee rows$/, key: 'errors.server.empTooManyRows', params: (m) => ({ max: m[1] }) },
   { re: /^NAMA KARYAWAN may be at most (\d+) characters$/, key: 'errors.server.empNameTooLong', params: (m) => ({ max: m[1] }) },

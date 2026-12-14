@@ -132,7 +132,9 @@ test("untranslated (identical) values are only product names / technical terms",
     // Employee detail form: Indonesian administrative / banking terms used as-is.
     "Detail", "Bank", "Kabupaten / Kota",
     // Hold Pembayaran: status label and category used as-is by Finance.
-    "HOLD", "Fraud",
+    "HOLD", "Fraud", "SLA",
+    // Ops SLA Check: spoken alerts, Indonesian in both languages on purpose.
+    "Wajib delivered", "Bisa dipending", "SLA tidak cocok dengan tempat", "Di luar rentang SLA", "Data tidak lengkap", "Resi tidak ada di data", "Sudah selesai",
   ]);
   const same = Object.keys(enLeaves).filter((k) => enLeaves[k] === idLeaves[k] && !ALLOWED.has(enLeaves[k]));
   assert.deepStrictEqual(same, [], `identical values need translation or an ALLOWED entry: ${same.join(", ")}`);
@@ -189,9 +191,9 @@ function serverMessages() {
     const re = /message:\s*\n?\s*"((?:[^"\\]|\\.)+)"/g;
     let m;
     while ((m = re.exec(src))) out.add(m[1].replace(/\\"/g, '"'));
-    // Data Karyawan: user-facing errors are thrown as fail("…") / new EmployeeError("…").
-    if (/[\\/]employees(\.js|[\\/])/.test(f)) {
-      const re2 = /(?:\bfail|new EmployeeError)\(\s*"((?:[^"\\]|\\.)+)"/g;
+    // Data Karyawan / Ops: user-facing errors are thrown as fail("…") / new EmployeeError("…") / new OpsError("…").
+    if (/[\\/](employees|ops)(\.js|[\\/])/.test(f)) {
+      const re2 = /(?:\bfail|new EmployeeError|new OpsError)\(\s*"((?:[^"\\]|\\.)+)"/g;
       while ((m = re2.exec(src))) out.add(m[1].replace(/\\"/g, '"'));
     }
   }
@@ -246,6 +248,9 @@ const DYNAMIC_SAMPLES = [
   "NAMA DEPARTEMEN may be at most 150 characters.",
   "This hub belongs to wilayah Tasikmalaya (DEST CODE TSI).",
   "Payment blocked: 2 employee(s) are on payment hold.",
+  "The file has more than 300000 rows.",
+  "At most 5000 resi can be pasted at once. Import a file instead.",
+  'No "No Resi" column found in the file.',
 ];
 
 test("every static server message is recognised", () => {

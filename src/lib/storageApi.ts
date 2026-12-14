@@ -382,11 +382,15 @@ export function formatBytes(bytes: number): string {
   return formatBytesLocalized(bytes)
 }
 
+/**
+ * Data Warrior dates (folders, files, delete requests, notifications) in WIB.
+ * The server sends WIB wall time ("2026-12-03 15:10:39"); it used to be read
+ * as UTC here, which showed every upload 7 hours late.
+ */
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '—'
-  const d = new Date(String(iso).replace(' ', 'T') + (String(iso).includes('Z') ? '' : 'Z'))
-  if (Number.isNaN(d.getTime())) return String(iso)
-  return formatDateTime(d) // locale-aware; parsing above is unchanged
+  const out = formatDateTime(iso)
+  return out === '—' ? String(iso) : out
 }
 
 // --- Folder actions: download all (zip) + bulk create from Excel --------------------------

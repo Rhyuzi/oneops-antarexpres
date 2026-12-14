@@ -31,6 +31,7 @@ const loaderRouter = require("./routes/loader");
 const masterDataRouter = require("./routes/masterData");
 const incentiveRouter = require("./routes/incentive");
 const employeesRouter = require("./routes/employees");
+const opsRouter = require("./routes/ops");
 const employeeDetailPublicRouter = require("./routes/employeeDetailPublic");
 const { auditHealth } = require("./audit");
 
@@ -43,7 +44,7 @@ app.disable("x-powered-by");
 // so anonymous clients can never make the server parse large bodies.
 const jsonDefault = express.json({ limit: "1mb" });
 // Loader / Master Data mount their own (larger) JSON parser after auth: Excel files travel as base64.
-app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/master-data/") || req.path.startsWith("/api/incentive/") || req.path.startsWith("/api/employees") || req.path.startsWith("/api/public/employee-detail/") ? next() : jsonDefault(req, res, next)));
+app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/master-data/") || req.path.startsWith("/api/incentive/") || req.path.startsWith("/api/employees") || req.path.startsWith("/api/ops") || req.path.startsWith("/api/public/employee-detail/") ? next() : jsonDefault(req, res, next)));
 
 // The frontend is served same-origin (Vite dev proxy / production static),
 // so permissive CORS is unnecessary — removed from the original proxy.
@@ -119,6 +120,8 @@ app.use("/api/master-data", auth.requireAuth, requirePermission("master_data.vie
 app.use("/api/incentive", auth.requireAuth, requirePermission("incentive.view"), express.json({ limit: "30mb" }), incentiveRouter);
 // Data Karyawan: create + bulk upload (employee.view; .create / .manage_master per route). Files as base64.
 app.use("/api/employees", auth.requireAuth, requirePermission("employee.view"), express.json({ limit: "30mb" }), employeesRouter);
+// Ops SLA Check: input / import resi, then check SLA + place (ops.view; .check / .import per route, which also parse the bodies).
+app.use("/api/ops", auth.requireAuth, requirePermission("ops.view"), opsRouter);
 // Number Rechecking proxy. Its auth + module gates live ON the /awb-detail
 // route inside the router — never put middleware on a bare "/api" mount,
 // or it runs for every /api/* request (that bug blocked password reset).

@@ -111,10 +111,20 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
   return Number.isFinite(value) ? new Intl.NumberFormat(intlLocale(), options).format(value) : '—'
 }
 
+/**
+ * The app's time zone: WIB (Asia/Jakarta, GMT+7). The server stores every
+ * DATETIME as WIB wall time (session time_zone +07:00, server/db.js) and sends
+ * it as "YYYY-MM-DD HH:mm:ss" without a zone; toDate() reads those as WIB and
+ * every date is shown in WIB, whatever zone the browser is set to.
+ */
+export const APP_TIME_ZONE = 'Asia/Jakarta'
+export const APP_UTC_OFFSET = '+07:00'
+const NAIVE_DATETIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/
+
 /** "November 19, 2026" / "19 November 2026" */
 export function formatDate(value: Date | string | number | null | undefined): string {
   const d = toDate(value)
-  return d ? new Intl.DateTimeFormat(intlLocale(), { dateStyle: 'long' }).format(d) : '—'
+  return d ? new Intl.DateTimeFormat(intlLocale(), { dateStyle: 'long', timeZone: APP_TIME_ZONE }).format(d) : '—'
 }
 
 /** "Nov 19, 2026, 5:38 PM" / "19 Nov 2026, 17.38" (seconds optional) */
@@ -131,6 +141,7 @@ export function formatDateTime(
     hour: '2-digit',
     minute: '2-digit',
     ...(seconds ? { second: '2-digit' } : {}),
+    timeZone: APP_TIME_ZONE,
   }).format(d)
 }
 
@@ -147,8 +158,17 @@ export function formatBytes(bytes: number): string {
   return `${formatNumber(value, { maximumFractionDigits: unit === 2 ? 2 : 1, minimumFractionDigits: unit === 2 ? 2 : 1 })} ${units[unit]}`
 }
 
-function toDate(value: Date | string | number | null | undefined): Date | null {
+/**
+ * Server timestamps without a zone ("2026-12-03 15:10:39") are WIB; ISO strings
+ * with a zone ("…Z", "…+07:00"), numbers and Date objects are taken as they are.
+ */
+export function toDate(value: Date | string | number | null | undefined): Date | null {
   if (value === null || value === undefined || value === '') return null
-  const d = value instanceof Date ? value : new Date(value)
+  let d: Date
+  if (value instanceof Date) d = value
+  else if (typeof value === 'string') {
+    const m = value.trim().match(NAIVE_DATETIME)
+    d = new Date(m ? `${m[1]}T${m[2]}${APP_UTC_OFFSET}` : value)
+  } else d = new Date(value)
   return Number.isNaN(d.getTime()) ? null : d
 }

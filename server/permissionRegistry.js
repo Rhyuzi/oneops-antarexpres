@@ -332,6 +332,29 @@ const PERMISSIONS = [
     description: "Map NAMA CABANG to an existing hub/wilayah and manage the departments of each cabang",
   },
 
+  // --- Ops SLA Check (migration 023) -----------------------------------------
+  {
+    key: "ops.view",
+    module: "ops",
+    feature: "Access module",
+    action: "view",
+    description: "Open Ops SLA Check and see the checking lists with their results",
+  },
+  {
+    key: "ops.check",
+    module: "ops",
+    feature: "Input & check resi",
+    action: "create",
+    description: "Create checking lists, add resi and run the SLA / place check",
+  },
+  {
+    key: "ops.import",
+    module: "ops",
+    feature: "Import LPB data",
+    action: "upload",
+    description: "Import the LPB export (.csv/.xlsx) that the check reads",
+  },
+
   // --- Audit Trail (read-only by design: no create/edit/delete keys) ----------
   {
     key: "audit_trail.view",
@@ -354,6 +377,7 @@ const MODULE_LABELS = {
   master_data: "Master Data",
   incentive: "Insentif",
   employee: "Data Karyawan",
+  ops: "Ops SLA Check",
 };
 
 function isValidKey(key) {

@@ -136,10 +136,11 @@ function statusMeta(s: string): { label: string; cls: string } {
   }
 }
 
+/** Server timestamps are WIB wall time (read as UTC before = 7 hours off); shown in WIB. */
 function formatDate(iso: string | null): string {
   if (!iso) return '—'
-  const d = new Date(String(iso).replace(' ', 'T') + (String(iso).includes('Z') ? '' : 'Z'))
-  return Number.isNaN(d.getTime()) ? String(iso) : formatDateTime(d) // locale-aware; parsing unchanged
+  const out = formatDateTime(iso)
+  return out === '—' ? String(iso) : out
 }
 
 async function loadAccounts(): Promise<void> {
