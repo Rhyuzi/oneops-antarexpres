@@ -87,6 +87,7 @@ let passed = 0, failed = 0
 async function test(name, fn) { try { await fn(); passed++; console.log(`  ok    ${name}`) } catch (e) { failed++; console.log(`  FAIL  ${name}\n        ${e.message}`) } }
 const assert = (c, m) => { if (!c) throw new Error(m) }
 let rootId = null
+let referensiWasOn = false
 let financeRoleId = null
 
 const api = (method, url, body) => ev(`(async () => { const r = await fetch(${JSON.stringify(url)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' }, ${body ? `body: JSON.stringify(${JSON.stringify(body)})` : ''} }); return { status: r.status, json: await r.json().catch(() => null) } })()`)
@@ -130,6 +131,9 @@ async function main() {
   })
 
   await login('superadmin', 'admin123')
+  // Normal drops only: the no referensi mode (e2e-rename-referensi.mjs) is off during this run.
+  referensiWasOn = (await api('GET', '/api/storage/settings')).json.dropReferensi.enabled
+  if (referensiWasOn) await api('PUT', '/api/storage/settings', { dropReferensiEnabled: false })
   rootId = await ev(`(async () => {
     const post = async (body) => (await (await fetch('/api/storage/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()).folder.id
     const root = await post({ name: ${JSON.stringify(ROOT_NAME)} })
@@ -233,12 +237,13 @@ async function main() {
 
 main().catch((e) => { console.error(e); failed++ }).finally(async () => {
   try {
-    if (rootId) {
+    if (rootId || referensiWasOn) {
       await send('Network.clearBrowserCookies')
       await ev(`fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: 'superadmin', password: 'admin123' }) })`)
+      if (referensiWasOn) await api('PUT', '/api/storage/settings', { dropReferensiEnabled: true })
       // A row with no capability removes the finance grant (PUT only touches listed roles).
       if (financeRoleId) await api('PUT', `/api/storage/folders/${rootId}/permissions`, { permissions: [{ role_id: financeRoleId }] })
-      await api('DELETE', `/api/storage/folders/${rootId}`)
+      if (rootId) await api('DELETE', `/api/storage/folders/${rootId}`)
     }
   } catch (e) { console.log('cleanup', e.message) }
   try { ws?.close() } catch {}

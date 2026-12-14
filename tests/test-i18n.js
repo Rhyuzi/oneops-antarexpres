@@ -117,7 +117,7 @@ test("untranslated (identical) values are only product names / technical terms",
     // Result 3PL column names (Data Warrior JNE headers) are the same in both languages.
     "Gerai / HUB → KOTA PENERIMA", "HUB", "KOTA PENERIMA", "NAMA PENGIRIM",
     // Master Data: module name and reference column names, identical in both languages.
-    "Serial number", "MASTER DATA", "Master Data", "Kota_Tujuan → Wilayah", "Wilayah", "Kecamatan", "Kodepos", "Data",
+    "MASTER DATA", "Master Data", "Kota_Tujuan → Wilayah", "Wilayah", "Kecamatan", "Kodepos", "Data",
     // Wilayah master (migration 014): JNE sender column + domain term.
     "Kota", "KOTA PENGIRIM",
     // Resi issue notes: list separator, the same in both languages.

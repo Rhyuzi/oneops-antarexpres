@@ -29,7 +29,7 @@ const bulk = require("../folderBulk");
 const storageDelete = require("../storageDelete");
 const folderTree = require("../folderTreeUpload");
 const deleteApproval = require("../deleteApproval");
-const dropSerial = require("../dropSerial");
+const dropReferensi = require("../dropReferensi");
 
 /**
  * Non-Super Admin delete of a protected item: create (or reuse) a pending
@@ -1378,7 +1378,7 @@ router.get("/files", async (req, res) => {
 // POST /api/storage/files/upload-url — presigned PUT + pending record
 router.post("/files/upload-url", async (req, res) => {
   try {
-    const { folderId, fileName, fileSize, mimeType, serialNumber } = req.body || {};
+    const { folderId, fileName, fileSize, mimeType, noReferensi } = req.body || {};
     if (!folderId || folderId === "root") {
       return res.status(400).json({ ok: false, message: "folderId is required (uploads to the virtual root are not allowed)." });
     }
@@ -1401,19 +1401,19 @@ router.post("/files/upload-url", async (req, res) => {
       });
     }
 
-    // Folder drop with a serial number → "<serial number> - <file name>".
+    // Folder drop with a reference number → "<no_referensi>_<file name>_REVISI.<ext>".
     const originalName = name;
-    let serial = null;
-    if (serialNumber !== undefined && serialNumber !== null) {
-      if (!(await dropSerial.statusFor(req.user)).active) {
+    let referensi = null;
+    if (noReferensi !== undefined && noReferensi !== null) {
+      if (!(await dropReferensi.statusFor(req.user)).active) {
         return res.status(403).json({
           ok: false,
-          code: "DROP_SERIAL_INACTIVE",
-          message: "The serial number mode is switched off or not allowed for your role.",
+          code: "DROP_REFERENSI_INACTIVE",
+          message: "The reference number mode is switched off or not allowed for your role.",
         });
       }
-      serial = dropSerial.normalizeSerial(serialNumber);
-      name = dropSerial.withSerial(serial, name);
+      referensi = dropReferensi.normalizeReferensi(noReferensi);
+      name = dropReferensi.withReferensi(referensi, name);
     }
 
     // Any size up to the single-PUT ceiling (5 GiB); above the warning
@@ -1448,7 +1448,7 @@ router.post("/files/upload-url", async (req, res) => {
       m: mime,
       n: name,
       u: req.user.id,
-      ...(serial ? { sn: serial, o: originalName } : {}),
+      ...(referensi ? { nr: referensi, o: originalName } : {}),
       // Finalizing may come long after the PUT started (big files, slow links).
       e: completionDeadline(Date.now(), config.r2),
     });
@@ -1534,7 +1534,8 @@ router.post("/files/complete-upload", async (req, res) => {
       return res.status(400).json({ ok: false, message: "Uploaded file size mismatch — upload rejected." });
     }
 
-    // Unique display name inside the folder (append " (n)" on collision).
+    // Unique display name inside the folder (append " (n)" on collision;
+    // with a no referensi the number goes before _REVISI, which stays last).
     const baseName = r2.sanitizeFilename(payload.n);
     let finalName = baseName;
     for (let i = 1; i <= 50; i++) {
@@ -1543,6 +1544,10 @@ router.post("/files/complete-upload", async (req, res) => {
         [fid, finalName]
       );
       if (!dupe.length) break;
+      if (payload.nr) {
+        finalName = r2.sanitizeFilename(dropReferensi.withReferensi(payload.nr, payload.o, i));
+        continue;
+      }
       const dotIdx = baseName.lastIndexOf(".");
       finalName =
         dotIdx > 0
@@ -1581,7 +1586,7 @@ router.post("/files/complete-upload", async (req, res) => {
       userId: req.user.id, action: ACTIONS.FILE_UPLOAD, entityType: "file",
       entityId: result.insertId,
       after: { file_name: finalName, folder_id: fid, size: Number(info.contentLength), mime_type: payload.m },
-      metadata: { file_name: finalName, folder_id: fid, size: Number(info.contentLength), source: uploadSource, ...(payload.sn ? { serial_number: payload.sn, original_name: payload.o } : {}) },
+      metadata: { file_name: finalName, folder_id: fid, size: Number(info.contentLength), source: uploadSource, ...(payload.nr ? { no_referensi: payload.nr, original_name: payload.o } : {}) },
       ip: clientIp(req),
     });
 
@@ -1816,38 +1821,38 @@ router.delete("/files/:id", async (req, res) => {
 });
 
 // ===========================================================================
-// Settings: serial number mode for dropped folders (server/dropSerial.js)
+// Settings: reference number mode for dropped folders (server/dropReferensi.js)
 // ===========================================================================
 
 // GET /api/storage/settings — what applies to the current user; Super Admin also gets the roles
 router.get("/settings", async (req, res) => {
   try {
-    const status = await dropSerial.statusFor(req.user);
-    if (req.user.roles.includes("super_admin")) status.roles = await dropSerial.grantedRoles();
-    return res.json({ ok: true, dropSerial: status });
+    const status = await dropReferensi.statusFor(req.user);
+    if (req.user.roles.includes("super_admin")) status.roles = await dropReferensi.grantedRoles();
+    return res.json({ ok: true, dropReferensi: status });
   } catch (err) {
     return fail(res, err);
   }
 });
 
-// PUT /api/storage/settings { dropSerialEnabled } — Super Admin only
+// PUT /api/storage/settings { dropReferensiEnabled } — Super Admin only
 router.put("/settings", requireSuperAdmin, async (req, res) => {
   try {
-    const enabled = (req.body || {}).dropSerialEnabled;
+    const enabled = (req.body || {}).dropReferensiEnabled;
     if (typeof enabled !== "boolean") {
-      return res.status(400).json({ ok: false, message: "`dropSerialEnabled` must be true or false." });
+      return res.status(400).json({ ok: false, message: "`dropReferensiEnabled` must be true or false." });
     }
-    const before = await dropSerial.isEnabled();
+    const before = await dropReferensi.isEnabled();
     if (before !== enabled) {
-      await dropSerial.setEnabled(enabled, req.user);
+      await dropReferensi.setEnabled(enabled, req.user);
       await logAudit({
         req,
         userId: req.user.id, action: ACTIONS.STORAGE_SETTINGS_UPDATE, entityType: "setting", entityId: null,
-        before: { drop_serial_enabled: before }, after: { drop_serial_enabled: enabled },
-        metadata: { drop_serial_enabled: enabled }, ip: clientIp(req),
+        before: { drop_referensi_enabled: before }, after: { drop_referensi_enabled: enabled },
+        metadata: { drop_referensi_enabled: enabled }, ip: clientIp(req),
       });
     }
-    return res.json({ ok: true, dropSerial: { ...(await dropSerial.statusFor(req.user)), roles: await dropSerial.grantedRoles() } });
+    return res.json({ ok: true, dropReferensi: { ...(await dropReferensi.statusFor(req.user)), roles: await dropReferensi.grantedRoles() } });
   } catch (err) {
     return fail(res, err);
   }

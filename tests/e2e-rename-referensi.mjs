@@ -1,17 +1,17 @@
 /**
- * Browser E2E: Data Warrior rename with F2 and serial number mode for dropped folders.
+ * Browser E2E: Data Warrior rename with F2 and reference number mode for dropped folders.
  *   - F2 renames the focused folder / file; Enter saves, Esc cancels; ignored in
  *     inputs; name checks; the extension is kept
- *   - Super Admin switches the mode on / off; a folder drop then asks for a serial
+ *   - Super Admin switches the mode on / off; a folder drop then asks for a referensi
  *     number per folder and sends it with every file of that folder
  *   - mode off, or a role without the permission (finance): normal upload, no dialog
  *
  * The R2 transfer is intercepted, so nothing reaches the bucket (stored names are
- * covered by live-drop-serial.test.js). Folders and one file row are created for
- * real and removed; the setting is put back. Needs migration 024, Node >= 22, Chrome.
+ * covered by live-drop-referensi.test.js). Folders and one file row are created for
+ * real and removed; the setting is put back. Needs migrations 024 and 025, Node >= 22, Chrome.
  *
  *   npm run build && EMAIL_TRANSPORT=mock PORT=3011 node server/index.js
- *   BASE_URL=http://localhost:3011 node tests/e2e-rename-serial.mjs
+ *   BASE_URL=http://localhost:3011 node tests/e2e-rename-referensi.mjs
  */
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,9 +26,9 @@ const BASE = process.env.BASE_URL || 'http://localhost:3001'
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const PORT = 9361
 const SUFFIX = Date.now().toString(36)
-const ROOT_NAME = `e2e-rnsn-${SUFFIX}`
+const ROOT_NAME = `e2e-rnref-${SUFFIX}`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const work = mkdtempSync(join(tmpdir(), 'oneops-rnsn-e2e-'))
+const work = mkdtempSync(join(tmpdir(), 'oneops-rnref-e2e-'))
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(work, 'profile')}`, '--no-first-run', /* the password bubble takes the keyboard */ '--disable-save-password-bubble', '--disable-features=PasswordLeakDetection,PasswordManagerOnboarding', '--window-size=1400,1000', 'about:blank'], { stdio: 'ignore' })
 
 let ws, seq = 0
@@ -37,7 +37,7 @@ const send = (method, params = {}) => { const i = ++seq; ws.send(JSON.stringify(
 const ev = async (e) => { const r = await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value }
 const waitFor = async (e, label, ms = 15000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(e).catch(() => false)) return; await sleep(80) } throw new Error('timeout: ' + label) }
 const type = (sel, v) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
-const shot = async (n) => { if (!process.env.SCREENSHOT_DIR) return; const { data } = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(process.env.SCREENSHOT_DIR, `rnsn-${n}.png`), Buffer.from(data, 'base64')) }
+const shot = async (n) => { if (!process.env.SCREENSHOT_DIR) return; const { data } = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(process.env.SCREENSHOT_DIR, `rnref-${n}.png`), Buffer.from(data, 'base64')) }
 const go = async (path, ready, label) => { await send('Page.navigate', { url: BASE + path }); await waitFor(ready, label) }
 const bodyHas = (text) => `document.body.innerText.includes(${JSON.stringify(text)})`
 
@@ -53,7 +53,7 @@ async function onPaused(p) {
     if (request.url.includes('/api/storage/files/upload-url')) {
       const body = JSON.parse(request.postData || '{}')
       const n = ++fakeSeq
-      uploads.push({ folderId: body.folderId, fileName: body.fileName, serial: body.serialNumber, token: `tok.${n}` })
+      uploads.push({ folderId: body.folderId, fileName: body.fileName, referensi: body.noReferensi, token: `tok.${n}` })
       return await json({ ok: true, uploadUrl: `${BASE}/__e2e_fake_r2/${n}`, objectKey: `fake/${n}`, uploadToken: `tok.${n}`, expiresIn: 600 })
     }
     if (request.url.includes('/__e2e_fake_r2/')) return await send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [], body: '' })
@@ -117,14 +117,14 @@ async function openRoot() {
   await waitFor(`!!${item('Zeta')} && !!${item('.txt')}`, 'inside the test folder')
 }
 async function setMode(on) {
-  await ev(`document.querySelector('[data-testid="serial-settings-btn"]').click()`)
-  await waitFor(exists('[data-testid="serial-toggle"]'), 'settings dialog')
-  assert((await ev(`document.querySelector('[data-testid="serial-toggle"]').checked`)) === !on, 'shows the current state')
-  await ev(`document.querySelector('[data-testid="serial-toggle"]').click()`)
+  await ev(`document.querySelector('[data-testid="referensi-settings-btn"]').click()`)
+  await waitFor(exists('[data-testid="referensi-toggle"]'), 'settings dialog')
+  assert((await ev(`document.querySelector('[data-testid="referensi-toggle"]').checked`)) === !on, 'shows the current state')
+  await ev(`document.querySelector('[data-testid="referensi-toggle"]').click()`)
   if (on) await shot('settings')
-  await ev(`document.querySelector('[data-testid="serial-settings-save"]').click()`)
-  await waitFor(gone('[data-testid="serial-settings-dialog"]'), 'saved')
-  assert((await api('GET', '/api/storage/settings')).json.dropSerial.enabled === on, `setting ${on}`)
+  await ev(`document.querySelector('[data-testid="referensi-settings-save"]').click()`)
+  await waitFor(gone('[data-testid="referensi-settings-dialog"]'), 'saved')
+  assert((await api('GET', '/api/storage/settings')).json.dropReferensi.enabled === on, `setting ${on}`)
 }
 
 async function main() {
@@ -140,11 +140,11 @@ async function main() {
   })
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable')
   await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/files/upload-url*' }, { urlPattern: '*/__e2e_fake_r2/*' }, { urlPattern: '*/api/storage/files/complete-upload*' }] })
-  console.log(`Data Warrior F2 rename & serial number mode browser E2E against ${BASE}\n`)
+  console.log(`Data Warrior F2 rename & reference number mode browser E2E against ${BASE}\n`)
   await login('superadmin', 'admin123')
-  const before = (await api('GET', '/api/storage/settings')).json.dropSerial
+  const before = (await api('GET', '/api/storage/settings')).json.dropReferensi
   wasEnabled = before.enabled
-  await api('PUT', '/api/storage/settings', { dropSerialEnabled: false })
+  await api('PUT', '/api/storage/settings', { dropReferensiEnabled: false })
   rootId = (await api('POST', '/api/storage/folders', { name: ROOT_NAME })).json.folder.id
   for (const name of ['Arsip', 'Zeta']) await api('POST', '/api/storage/folders', { name, parentId: rootId })
   const [admin] = await query("SELECT id FROM users WHERE username = 'superadmin'")
@@ -202,6 +202,24 @@ async function main() {
     await waitFor(`!!${item('laporan.txt')}`, 'renamed')
     assert((await query('SELECT file_name FROM storage_files WHERE id = ?', [fileId]))[0].file_name === 'laporan.txt', 'stored')
   })
+  await test('the first click marks the item F2 acts on: one at a time, in grid and list view', async () => {
+    const marked = () => ev(`[...document.querySelectorAll('[data-marked]')].map((el) => el.innerText.split('\\n')[0].trim()).join()`)
+    const bg = (name) => ev(`getComputedStyle(${item(name)}).backgroundColor`)
+    for (const view of ['List view', 'Grid view']) {
+      await ev(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '${view}').click()`)
+      await focusRow('Zeta'); await sleep(250)
+      assert((await marked()).startsWith('Zeta') && !(await marked()).includes(','), `${view}: ${await marked()}`)
+      await focusRow('laporan.txt'); await sleep(250)
+      assert((await marked()).startsWith('laporan.txt') && !(await marked()).includes(','), `${view}: ${await marked()}`)
+      assert((await bg('laporan.txt')) !== (await bg('Zeta')), `${view}: visible difference`)
+      await ev(`document.activeElement.blur()`)
+      assert((await marked()).startsWith('laporan.txt'), 'the mark does not need the keyboard focus')
+      await shot(view === 'List view' ? 'marked-list' : 'marked-grid')
+    }
+    await ev(`${item('Zeta')}.querySelector('[data-testid="item-menu"]').click()`); await sleep(150)
+    assert((await marked()).startsWith('Zeta'), 'opening the ⋮ menu marks its item')
+    await focusRow('Zeta')
+  })
   await test('F2 while typing in the search box is ignored', async () => {
     await ev(`document.querySelector('[data-testid="drop-zone"] input[type="text"]').focus()`)
     await F2(); await sleep(250)
@@ -216,40 +234,42 @@ async function main() {
     await ESC()
   })
 
-  await test('mode off: a folder drop uploads right away, without a serial number', async () => {
+  await test('mode off: a folder drop uploads right away, without a reference number', async () => {
     await dropTree()
     await waitFor(bodyHas('Upload finished: 4 file(s) uploaded'), 'uploaded')
-    assert(await ev(gone('[data-testid="serial-dialog"]')), 'no dialog')
-    assert(uploads.length === 4 && uploads.every((x) => x.serial === undefined), JSON.stringify(uploads))
+    assert(await ev(gone('[data-testid="referensi-dialog"]')), 'no dialog')
+    assert(uploads.length === 4 && uploads.every((x) => x.referensi === undefined), JSON.stringify(uploads))
   })
   await test('mode on: one field per folder; nothing is uploaded before they are filled; cancel uploads nothing', async () => {
     await openRoot()
     uploads.length = 0
     await setMode(true)
     await dropTree()
-    await waitFor(exists('[data-testid="serial-dialog"]'), 'dialog')
-    assert((await ev(`document.querySelectorAll('[data-testid="serial-input"]').length`)) === 2, 'Box A and Box B (the empty folder needs none)')
-    await ev(`document.querySelector('[data-testid="serial-confirm"]').click()`)
-    await waitFor(`document.querySelectorAll('[data-testid="serial-error"]').length === 2`, 'required')
+    await waitFor(exists('[data-testid="referensi-dialog"]'), 'dialog')
+    assert((await ev(`document.querySelectorAll('[data-testid="referensi-input"]').length`)) === 2, 'Box A and Box B (the empty folder needs none)')
+    await ev(`document.querySelector('[data-testid="referensi-confirm"]').click()`)
+    await waitFor(`document.querySelectorAll('[data-testid="referensi-error"]').length === 2`, 'required')
     await ESC()
-    await waitFor(gone('[data-testid="serial-dialog"]'), 'cancelled')
+    await waitFor(gone('[data-testid="referensi-dialog"]'), 'cancelled')
     await sleep(300)
     assert(uploads.length === 0, 'nothing uploaded')
   })
-  await test('serial numbers are sent per top folder; folders keep their structure; loose files have none', async () => {
+  await test('reference numbers are sent per top folder; folders keep their structure; loose files have none', async () => {
     await dropTree()
-    await waitFor(`document.activeElement?.dataset.testid === 'serial-input'`, 'first field focused')
-    await replaceText('SN111')
-    await waitFor(`document.querySelector('[data-testid="serial-preview"]').innerText.includes('SN111 - a.txt')`, 'preview')
+    await waitFor(`document.activeElement?.dataset.testid === 'referensi-input'`, 'first field focused')
+    const words = await ev(`document.querySelector('[data-testid="referensi-dialog"]').innerText + document.activeElement.placeholder`)
+    assert(/reference number/i.test(words) && !/serial/i.test(words), words)
+    await replaceText('REF111')
+    await waitFor(`document.querySelector('[data-testid="referensi-preview"]').innerText.includes('REF111_a_REVISI.txt')`, 'preview')
     await ENTER() // next empty field
-    await waitFor(`document.activeElement?.id === 'serial-1'`, 'second field')
-    await replaceText('SN222')
-    await shot('serial')
+    await waitFor(`document.activeElement?.id === 'referensi-1'`, 'second field')
+    await replaceText('REF222')
+    await shot('referensi')
     await ENTER()
     await waitFor(bodyHas('Upload finished: 4 file(s) uploaded'), 'uploaded')
     const by = Object.fromEntries(uploads.map((x) => [x.fileName, x]))
-    assert(by['a.txt'].serial === 'SN111' && by['b.txt'].serial === 'SN111' && by['c.txt'].serial === 'SN222', JSON.stringify(uploads))
-    assert(by['loose.txt'].serial === undefined && by['loose.txt'].folderId === rootId, 'loose file')
+    assert(by['a.txt'].referensi === 'REF111' && by['b.txt'].referensi === 'REF111' && by['c.txt'].referensi === 'REF222', JSON.stringify(uploads))
+    assert(by['loose.txt'].referensi === undefined && by['loose.txt'].folderId === rootId, 'loose file')
     const kids = await children(rootId)
     const boxA = kids.find((f) => f.name === 'Box A').id
     assert(by['a.txt'].folderId === boxA && by['b.txt'].folderId === (await children(boxA)).find((f) => f.name === '2026').id, 'structure')
@@ -258,11 +278,11 @@ async function main() {
     const roles = (await api('GET', `/api/storage/folders/${rootId}/permissions`)).json.roles
     financeRoleId = roles.find((r) => r.name === 'finance').id
     const granted = (await api('GET', `/api/access-management/roles/${financeRoleId}/permissions`)).json.permissions
-    assert(!granted.includes('data_warrior.drop_serial'), 'finance must not hold data_warrior.drop_serial for this test')
+    assert(!granted.includes('data_warrior.drop_referensi'), 'finance must not hold data_warrior.drop_referensi for this test')
     await api('PUT', `/api/storage/folders/${rootId}/permissions`, { permissions: [{ role_id: financeRoleId, can_view: true, can_upload: true, can_create_folder: true }] })
     await login('finance', 'admin123')
     await go('/ops/data-warrior', `!!${item(ROOT_NAME)}`, 'data warrior')
-    assert(await ev(gone('[data-testid="serial-settings-btn"]')), 'no settings button')
+    assert(await ev(gone('[data-testid="referensi-settings-btn"]')), 'no settings button')
     await openRoot()
     await focusRow('Zeta')
     await F2()
@@ -270,8 +290,8 @@ async function main() {
     uploads.length = 0
     await dropTree()
     await waitFor(bodyHas('Upload finished: 4 file(s) uploaded'), 'uploaded')
-    assert(uploads.length === 4 && uploads.every((x) => x.serial === undefined), 'no serial number')
-    assert((await api('PUT', '/api/storage/settings', { dropSerialEnabled: false })).status === 403, 'cannot switch it off')
+    assert(uploads.length === 4 && uploads.every((x) => x.referensi === undefined), 'no reference number')
+    assert((await api('PUT', '/api/storage/settings', { dropReferensiEnabled: false })).status === 403, 'cannot switch it off')
   })
   await test('Super Admin switches the mode off again', async () => {
     await login('superadmin', 'admin123')
@@ -285,7 +305,7 @@ main().catch((e) => { console.error(e); failed++ }).finally(async () => {
   try {
     await send('Network.clearBrowserCookies')
     await ev(`fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: 'superadmin', password: 'admin123' }) })`)
-    await api('PUT', '/api/storage/settings', { dropSerialEnabled: wasEnabled })
+    await api('PUT', '/api/storage/settings', { dropReferensiEnabled: wasEnabled })
     if (rootId) {
       if (financeRoleId) await api('PUT', `/api/storage/folders/${rootId}/permissions`, { permissions: [{ role_id: financeRoleId }] })
       await query('DELETE FROM storage_files WHERE folder_id = ?', [rootId]) // no R2 object behind it

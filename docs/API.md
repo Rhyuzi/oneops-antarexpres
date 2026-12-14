@@ -98,7 +98,9 @@ UI: the **Delete requests** button in the Data Warrior header shows a badge: the
 | Method | Path | Permission | Description |
 |---|---|---|---|
 | GET | `/api/storage/files` | `can_view` per folder | Query: `folderId` (number or `root`), `search`, `page`, `pageSize`, `sort` (`created_at`/`file_name`/`file_size`/`uploader`), `order` (`asc`/`desc`) |
-| POST | `/api/storage/files/upload-url` | `can_upload` | `{folderId, fileName, fileSize, mimeType}` → `{uploadUrl, objectKey, uploadToken}` |
+| POST | `/api/storage/files/upload-url` | `can_upload` | `{folderId, fileName, fileSize, mimeType, noReferensi?}` → `{uploadUrl, objectKey, uploadToken}`. With `noReferensi` (folder drop) the file is stored as `<no_referensi>_<file name>_REVISI.<ext>`; `403 DROP_REFERENSI_INACTIVE` when the mode is off or not allowed for the role |
+| GET | `/api/storage/settings` | `data_warrior.view` | `{dropReferensi: {enabled, allowed, active}}` for the current user |
+| PUT | `/api/storage/settings` | Super Admin | `{dropReferensiEnabled}` switches the no referensi mode on / off (audited) |
 | PUT (to R2) | *(presigned URL)* | — | Browser uploads directly to Cloudflare R2 |
 | POST | `/api/storage/files/complete-upload` | `can_upload` | `{uploadToken, source?}` → verifies object via HeadObject, persists metadata, returns file. `source` (`picker` / `drop` / `paste`) is kept in the `file.upload` audit |
 | GET | `/api/storage/files/:id` | `can_view` | File + version history |

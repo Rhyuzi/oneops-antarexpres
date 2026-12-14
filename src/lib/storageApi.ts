@@ -282,8 +282,8 @@ export async function requestUploadUrl(payload: {
   fileName: string
   fileSize: number
   mimeType: string
-  /** Folder drop in serial number mode: the server stores "<serial> - <fileName>". */
-  serialNumber?: string
+  /** Folder drop in reference number mode: the server stores "<no_referensi>_<file name>_REVISI.<ext>". */
+  noReferensi?: string
 }): Promise<{ uploadUrl: string; objectKey: string; uploadToken: string; expiresIn: number; largeFile?: boolean; warnMb?: number }> {
   const resp = await axios.post('/api/storage/files/upload-url', payload)
   return resp.data
@@ -316,24 +316,24 @@ export function putFileToR2(
   })
 }
 
-/** Serial number mode for dropped folders (server/dropSerial.js). */
-export interface DropSerialStatus {
+/** Reference number mode for dropped folders (server/dropReferensi.js). */
+export interface DropReferensiStatus {
   /** Switched on by a Super Admin. */
   enabled: boolean
   /** The user's role may use it. */
   allowed: boolean
-  /** enabled and allowed: a folder drop asks for a serial number. */
+  /** enabled and allowed: a folder drop asks for a reference number. */
   active: boolean
   /** Super Admin only: roles with the permission. */
   roles?: Array<{ id: number; name: string }>
 }
 
-export async function getDropSerial(): Promise<DropSerialStatus> {
-  return (await axios.get('/api/storage/settings')).data.dropSerial
+export async function getDropReferensi(): Promise<DropReferensiStatus> {
+  return (await axios.get('/api/storage/settings')).data.dropReferensi
 }
 
-export async function setDropSerialEnabled(enabled: boolean): Promise<DropSerialStatus> {
-  return (await axios.put('/api/storage/settings', { dropSerialEnabled: enabled })).data.dropSerial
+export async function setDropReferensiEnabled(enabled: boolean): Promise<DropReferensiStatus> {
+  return (await axios.put('/api/storage/settings', { dropReferensiEnabled: enabled })).data.dropReferensi
 }
 
 /** Where an upload came from (audit trail): the Upload button, drag & drop or paste. */

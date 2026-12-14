@@ -2,12 +2,12 @@
 
 /**
  * Integration test (local DB, in-process router, R2 replaced by a fake):
- *  - serial number mode: off / on / not allowed, stored file names, audit
+ *  - reference number mode: off / on / not allowed, stored file names, audit
  *  - only a Super Admin changes the setting
  *  - file and folder rename rules (extension kept, unsafe names, clashes)
- * The setting is put back to what it was. Needs migration 024.
+ * The setting is put back to what it was. Needs migrations 024 and 025.
  *
- *   node tests/live-drop-serial.test.js
+ *   node tests/live-drop-referensi.test.js
  */
 
 const http = require("http");
@@ -17,7 +17,7 @@ const r2 = require("../server/r2");
 const { query, pool } = require("../server/db");
 const { invalidateRolesCache } = require("../server/permissions");
 const { loadUserPermissions } = require("../server/modulePermissions");
-const dropSerial = require("../server/dropSerial");
+const dropReferensi = require("../server/dropReferensi");
 
 r2.presignUpload = async (key) => `https://fake.example/${key}`;
 r2.objectExists = async () => ({ exists: true, info: { contentLength: 5 } });
@@ -59,9 +59,9 @@ const lastAudit = async (action, entityId = null) => {
   const m = typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata;
   return { user: Number(row.user_id), details: m && m.v === 2 ? m.details : m };
 };
-const url = (folderId, fileName, serialNumber) => request("POST", "/files/upload-url", { folderId, fileName, fileSize: 5, mimeType: "text/plain", serialNumber });
-async function upload(folderId, fileName, serialNumber) {
-  const u = await url(folderId, fileName, serialNumber);
+const url = (folderId, fileName, noReferensi) => request("POST", "/files/upload-url", { folderId, fileName, fileSize: 5, mimeType: "text/plain", noReferensi });
+async function upload(folderId, fileName, noReferensi) {
+  const u = await url(folderId, fileName, noReferensi);
   assert.strictEqual(u.status, 200, JSON.stringify(u.json));
   const c = await request("POST", "/files/complete-upload", { uploadToken: u.json.uploadToken, source: "drop" });
   assert.strictEqual(c.status, 201, JSON.stringify(c.json));
@@ -72,72 +72,75 @@ async function main() {
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${server.address().port}`;
-  console.log("Serial number mode & rename (in-process, local DB)\n");
+  console.log("Reference number mode & rename (in-process, local DB)\n");
 
   const [admin] = await query("SELECT id, username FROM users WHERE username = 'superadmin'");
   const superUser = { id: admin.id, username: admin.username, roles: ["super_admin"], permissions: new Set() };
-  const wasEnabled = await dropSerial.isEnabled();
-  const roleName = `e2e_serial_${SUFFIX}`;
+  const wasEnabled = await dropReferensi.isEnabled();
+  const roleName = `e2e_referensi_${SUFFIX}`;
   const roleId = Number((await query("INSERT INTO roles (name, description, is_active) VALUES (?, 'e2e', 1)", [roleName])).insertId);
   invalidateRolesCache();
   const mkFolder = async (name, parent) => Number((await query("INSERT INTO storage_folders (parent_id, name, created_by, updated_by) VALUES (?, ?, ?, ?)", [parent, name, admin.id, admin.id])).insertId);
-  const root = await mkFolder(`e2e-serial-${SUFFIX}`, null);
+  const root = await mkFolder(`e2e-referensi-${SUFFIX}`, null);
   const sub = await mkFolder("Sub", root);
   await query("INSERT INTO storage_folder_permissions (folder_id, role_id, can_view, can_upload, can_rename) VALUES (?, ?, 1, 1, 1)", [root, roleId]);
   const member = { id: admin.id, username: "e2e", roles: [roleName], permissions: new Set(["data_warrior.view"]) };
 
   try {
     currentUser = superUser;
-    await request("PUT", "/settings", { dropSerialEnabled: false });
+    await request("PUT", "/settings", { dropReferensiEnabled: false });
 
-    await test("mode off: not active for anyone; a normal upload keeps its name, a serial number → 403", async () => {
-      assert.deepStrictEqual((({ enabled, active }) => ({ enabled, active }))((await request("GET", "/settings")).json.dropSerial), { enabled: false, active: false });
+    await test("mode off: not active for anyone; a normal upload keeps its name, a reference number → 403", async () => {
+      assert.deepStrictEqual((({ enabled, active }) => ({ enabled, active }))((await request("GET", "/settings")).json.dropReferensi), { enabled: false, active: false });
       const f = await upload(root, "biasa.txt");
       assert.strictEqual(f.file_name, "biasa.txt");
-      const r = await url(root, "a.txt", "SN1");
-      assert.deepStrictEqual([r.status, r.json.code], [403, "DROP_SERIAL_INACTIVE"]);
+      const r = await url(root, "a.txt", "REF1");
+      assert.deepStrictEqual([r.status, r.json.code], [403, "DROP_REFERENSI_INACTIVE"]);
     });
     await test("only a Super Admin changes the setting (even a role with the permission gets 403)", async () => {
-      currentUser = { ...member, permissions: new Set(["data_warrior.view", dropSerial.PERMISSION, "data_warrior.manage_permissions"]) };
-      assert.strictEqual((await request("PUT", "/settings", { dropSerialEnabled: true })).status, 403);
-      assert.strictEqual(await dropSerial.isEnabled(), false);
+      currentUser = { ...member, permissions: new Set(["data_warrior.view", dropReferensi.PERMISSION, "data_warrior.manage_permissions"]) };
+      assert.strictEqual((await request("PUT", "/settings", { dropReferensiEnabled: true })).status, 403);
+      assert.strictEqual(await dropReferensi.isEnabled(), false);
       currentUser = superUser;
-      assert.strictEqual((await request("PUT", "/settings", { dropSerialEnabled: "yes" })).status, 400);
-      const on = await request("PUT", "/settings", { dropSerialEnabled: true });
-      assert.deepStrictEqual([on.status, on.json.dropSerial.enabled, on.json.dropSerial.active], [200, true, true]);
+      assert.strictEqual((await request("PUT", "/settings", { dropReferensiEnabled: "yes" })).status, 400);
+      const on = await request("PUT", "/settings", { dropReferensiEnabled: true });
+      assert.deepStrictEqual([on.status, on.json.dropReferensi.enabled, on.json.dropReferensi.active], [200, true, true]);
       const a = await lastAudit("storage.settings_update");
-      assert.deepStrictEqual([a.user, a.details.drop_serial_enabled], [admin.id, true]);
+      assert.deepStrictEqual([a.user, a.details.drop_referensi_enabled], [admin.id, true]);
     });
-    await test("mode on: <serial number> - <file name>, extension intact, in the right folder, original name kept, audited", async () => {
-      const f = await upload(sub, "dokumen final.txt", "  SN12345 ");
-      assert.deepStrictEqual([f.file_name, f.original_name, f.file_extension, f.folder_id], ["SN12345 - dokumen final.txt", "dokumen final.txt", "txt", sub]);
+    await test("mode on: <no_referensi>_<file name>_REVISI.<ext>, extension intact, in the right folder, original name kept, audited", async () => {
+      const f = await upload(sub, "dokumen final.txt", "  REF12345 ");
+      assert.deepStrictEqual([f.file_name, f.original_name, f.file_extension, f.folder_id], ["REF12345_dokumen final_REVISI.txt", "dokumen final.txt", "txt", sub]);
       const a = await lastAudit("file.upload", f.id);
-      assert.deepStrictEqual([a.details.serial_number, a.details.original_name], ["SN12345", "dokumen final.txt"]);
-      const twin = await upload(sub, "dokumen final.txt", "SN12345");
-      assert.strictEqual(twin.file_name, "SN12345 - dokumen final (1).txt");
-      const long = await upload(sub, `${"x".repeat(200)}.txt`, "SN12345");
-      assert.ok(long.file_name.startsWith("SN12345 - xx") && long.file_name.endsWith(".txt") && long.file_name.length === 120, long.file_name);
+      assert.deepStrictEqual([a.details.no_referensi, a.details.original_name], ["REF12345", "dokumen final.txt"]);
+      const twin = await upload(sub, "dokumen final.txt", "REF12345");
+      assert.strictEqual(twin.file_name, "REF12345_dokumen final_(1)_REVISI.txt");
+      const again = await upload(root, "ktp_REVISI.txt", "REF/2026/01");
+      assert.strictEqual(again.file_name, "REF_2026_01_ktp_REVISI.txt");
+      assert.strictEqual((await lastAudit("file.upload", again.id)).details.no_referensi, "REF/2026/01", "the audit keeps it as typed");
+      const long = await upload(sub, `${"x".repeat(200)}.txt`, "REF12345");
+      assert.ok(long.file_name.startsWith("REF12345_xx") && long.file_name.endsWith("x_REVISI.txt") && long.file_name.length === 120, long.file_name);
     });
-    await test("bad serial numbers → 400; uploads without one (Upload button) stay normal", async () => {
-      for (const sn of ["", "  ", "A/B", "a:b", "---", "x".repeat(61)]) assert.strictEqual((await url(root, "a.txt", sn)).status, 400, JSON.stringify(sn));
+    await test("bad reference numbers → 400; uploads without one (Upload button) stay normal", async () => {
+      for (const sn of ["", "  ", "---", "///", "x".repeat(61)]) assert.strictEqual((await url(root, "a.txt", sn)).status, 400, JSON.stringify(sn));
       assert.strictEqual((await upload(root, "tombol.txt")).file_name, "tombol.txt");
     });
-    await test("mode on, role without the permission: not active, a serial number → 403, normal upload works", async () => {
+    await test("mode on, role without the permission: not active, a reference number → 403, normal upload works", async () => {
       currentUser = member;
-      const s = (await request("GET", "/settings")).json.dropSerial;
+      const s = (await request("GET", "/settings")).json.dropReferensi;
       assert.deepStrictEqual(s, { enabled: true, allowed: false, active: false });
-      assert.strictEqual((await url(root, "m.txt", "SN1")).status, 403);
+      assert.strictEqual((await url(root, "m.txt", "REF1")).status, 403);
       assert.strictEqual((await upload(root, "m.txt")).file_name, "m.txt");
     });
     await test("permission granted to the role in the database → active; listed for the Super Admin", async () => {
-      await query("INSERT INTO role_permissions (role_id, permission_id) SELECT ?, id FROM permissions WHERE permission_key = ?", [roleId, dropSerial.PERMISSION]);
+      await query("INSERT INTO role_permissions (role_id, permission_id) SELECT ?, id FROM permissions WHERE permission_key = ?", [roleId, dropReferensi.PERMISSION]);
       // loadUserPermissions joins user_roles: give the role to a user for this check.
       await query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", [admin.id, roleId]);
       currentUser = { ...member, permissions: await loadUserPermissions([roleName]) };
-      assert.strictEqual((await request("GET", "/settings")).json.dropSerial.active, true);
-      assert.strictEqual((await upload(root, "izin.txt", "SN9")).file_name, "SN9 - izin.txt");
+      assert.strictEqual((await request("GET", "/settings")).json.dropReferensi.active, true);
+      assert.strictEqual((await upload(root, "izin.txt", "REF9")).file_name, "REF9_izin_REVISI.txt");
       currentUser = superUser;
-      assert.ok((await request("GET", "/settings")).json.dropSerial.roles.some((r) => r.name === roleName));
+      assert.ok((await request("GET", "/settings")).json.dropReferensi.roles.some((r) => r.name === roleName));
     });
 
     await test("file rename: missing extension kept, clash 409, other checks 400", async () => {
@@ -157,7 +160,7 @@ async function main() {
       assert.strictEqual((await put("Sub baru")).json.folder.name, "Sub baru");
     });
   } finally {
-    if (await dropSerial.isEnabled() !== wasEnabled) await dropSerial.setEnabled(wasEnabled, superUser);
+    if (await dropReferensi.isEnabled() !== wasEnabled) await dropReferensi.setEnabled(wasEnabled, superUser);
     const ids = (await query("SELECT id FROM storage_folders WHERE id = ? OR parent_id = ?", [root, root])).map((r) => r.id);
     const files = (await query("SELECT id FROM storage_files WHERE folder_id IN (?)", [ids])).map((r) => r.id);
     if (files.length) {

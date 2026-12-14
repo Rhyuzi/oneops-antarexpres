@@ -38,8 +38,8 @@ import LoadingButton from '../components/LoadingButton.vue'
 import BulkFolderDialog from '../components/storage/BulkFolderDialog.vue'
 import MoveDialog from '../components/storage/MoveDialog.vue'
 import RenameDialog from '../components/storage/RenameDialog.vue'
-import DropSerialDialog from '../components/storage/DropSerialDialog.vue'
-import DropSerialSettingsDialog from '../components/storage/DropSerialSettingsDialog.vue'
+import DropReferensiDialog from '../components/storage/DropReferensiDialog.vue'
+import DropReferensiSettingsDialog from '../components/storage/DropReferensiSettingsDialog.vue'
 import type { MoveContext } from '../lib/folderTree'
 import {
   clearSelection,
@@ -60,7 +60,7 @@ import {
   type SelectionState,
 } from '../lib/selection'
 import { collectDataTransfer, type LocalEntry } from '../lib/localDrop'
-import { foldersNeedingSerial, type DropFolder } from '../lib/dropSerial'
+import { foldersNeedingReferensi, type DropFolder } from '../lib/dropReferensi'
 import { isRenameShortcut, isTypingTarget, renameKey } from '../lib/rename'
 import { useAsyncAction, useKeyedActions } from '../composables/useAsyncAction'
 import { formatNumber, t, tn, type MessageKey } from '../i18n'
@@ -75,7 +75,7 @@ import {
   getSelectionDownloadSummary,
   selectionDownloadUrl,
   getDownloadUrl,
-  getDropSerial,
+  getDropReferensi,
   bulkDelete,
   listDeleteRequests,
   listNotifications,
@@ -223,8 +223,8 @@ const folderKey = (id: number) => `folder:${id}`
 const fileKey = (id: number) => `file:${id}`
 /** Display order: folders, then files (the same order as on screen, in both views). */
 const itemKeys = computed(() => [...visibleFolders.value.map((f) => folderKey(f.id)), ...store.state.files.map((f) => fileKey(f.id))])
-watch(itemKeys, (keys) => {
-  selection.value = syncSelection(selection.value, keys)
+watch(itemKeys, (keys, prevKeys) => {
+  selection.value = syncSelection(selection.value, keys, prevKeys)
 })
 watch(
   () => store.state.currentFolderId,
@@ -235,6 +235,8 @@ watch(
 )
 const isSelected = (key: string) => selection.value.selected.has(key)
 const isActive = (key: string) => selection.value.active !== null && itemKeys.value[selection.value.active] === key
+/** Highlighted: selected, or (outside selection mode) the clicked item — the one F2 acts on. */
+const isMarked = (key: string) => isSelected(key) || (!selectMode.value && isActive(key))
 /** Roving tabindex: only the active item (or the first one) is in the Tab order. */
 const tabIndexOf = (key: string) => (isActive(key) || (selection.value.active === null && itemKeys.value[0] === key) ? 0 : -1)
 const allState = computed(() => selectAllState(selection.value, itemKeys.value))
@@ -305,6 +307,11 @@ function openItem(key: string): void {
   }
 }
 const NAV_KEYS: NavKey[] = ['ArrowUp', 'ArrowDown', 'Home', 'End']
+/** ⋮ button: opens / closes the menu and marks its item, so it is clear what the actions apply to. */
+function toggleMenu(menuId: string, key: string): void {
+  openMenuId.value = openMenuId.value === menuId ? null : menuId
+  if (!selectMode.value) selection.value = focusItem(selection.value, itemKeys.value, itemKeys.value.indexOf(key))
+}
 /** Keyboard on a focused item: arrows (+Shift / Ctrl·Cmd), Space, Enter, Ctrl/Cmd+A, Esc. */
 function onItemKeydown(e: KeyboardEvent): void {
   const mods = modifiersOf(e)
@@ -487,7 +494,8 @@ function closeRename(): void {
   focusActive()
 }
 /** The list may be sorted differently after a rename: keep the focus on the renamed item. */
-function finishRename(key: string): void {
+async function finishRename(key: string): Promise<void> {
+  await nextTick() // the list watcher runs first
   selection.value = focusItem(selection.value, itemKeys.value, itemKeys.value.indexOf(key))
   closeRename()
 }
@@ -496,7 +504,7 @@ const dialogOpen = computed(() =>
   Boolean(
     renameTarget.value || fileRenameTarget.value || moveTarget.value || fileMoveTarget.value ||
     folderDeleteTarget.value || fileDeleteTarget.value || previewFile.value || permissionFolder.value || ruleTarget.value ||
-    serialRequest.value || serialSettingsOpen.value || showCreateFolder.value || showBulkFolders.value ||
+    referensiRequest.value || referensiSettingsOpen.value || showCreateFolder.value || showBulkFolders.value ||
     bulkDeleteOpen.value || bulkMoveOpen.value || deleteRequestsOpen.value || mobileTreeOpen.value
   )
 )
@@ -634,34 +642,34 @@ function openFilePicker(): void {
 /** Drop target: a folder (files + new sub-folders) or Root (folders only, Super Admin). */
 const dropAllowed = computed(() => canUpload.value || (isRoot.value && auth.isSuperAdmin))
 
-/** Serial number mode: the drop waits here until every folder has its serial number. */
-const serialRequest = ref<{ entries: LocalEntry[]; source: 'drop' | 'paste'; folders: DropFolder[]; looseFiles: number } | null>(null)
-const serialSettingsOpen = ref(false)
+/** Reference number mode: the drop waits here until every folder has its reference number. */
+const referensiRequest = ref<{ entries: LocalEntry[]; source: 'drop' | 'paste'; folders: DropFolder[]; looseFiles: number } | null>(null)
+const referensiSettingsOpen = ref(false)
 
-/** Asks for serial numbers when folders are dropped and the mode applies to this user; a normal upload otherwise. */
+/** Asks for reference numbers when folders are dropped and the mode applies to this user; a normal upload otherwise. */
 async function startLocalUpload(entries: LocalEntry[], source: 'drop' | 'paste'): Promise<void> {
-  if (!entries.length || serialRequest.value) return
-  const { folders, looseFiles } = foldersNeedingSerial(entries)
+  if (!entries.length || referensiRequest.value) return
+  const { folders, looseFiles } = foldersNeedingReferensi(entries)
   if (folders.length) {
     let active: boolean
     try {
       // Read for every drop: a Super Admin may have switched the mode meanwhile.
-      active = (await getDropSerial()).active
+      active = (await getDropReferensi()).active
     } catch (err) {
-      store.toast('error', apiErrorMessage(err, 'storage.serialSettingsLoadFailed'))
+      store.toast('error', apiErrorMessage(err, 'storage.referensiSettingsLoadFailed'))
       return
     }
     if (active) {
-      serialRequest.value = { entries, source, folders, looseFiles }
+      referensiRequest.value = { entries, source, folders, looseFiles }
       return
     }
   }
   await store.uploadLocal(entries, source)
 }
-function confirmSerials(serials: Map<string, string>): void {
-  const req = serialRequest.value
-  serialRequest.value = null
-  if (req) void store.uploadLocal(req.entries, req.source, serials)
+function confirmReferensi(refs: Map<string, string>): void {
+  const req = referensiRequest.value
+  referensiRequest.value = null
+  if (req) void store.uploadLocal(req.entries, req.source, refs)
 }
 
 /** Drag & drop from the local file manager: files and whole folders (merged into same-named folders). */
@@ -715,8 +723,8 @@ function folderMenuId(f: StorageFolder): string {
             data-testid="delete-requests-badge"
           >{{ formatNumber(approvalBadge) }}</span>
         </button>
-        <button v-if="auth.isSuperAdmin" class="btn btn-secondary" data-testid="serial-settings-btn" @click="serialSettingsOpen = true">
-          <Hash :size="16" /> {{ t('storage.serialSettingsButton') }}
+        <button v-if="auth.isSuperAdmin" class="btn btn-secondary" data-testid="referensi-settings-btn" @click="referensiSettingsOpen = true">
+          <Hash :size="16" /> {{ t('storage.referensiSettingsButton') }}
         </button>
         <button
           v-if="canCreateFolder"
@@ -995,10 +1003,11 @@ function folderMenuId(f: StorageFolder): string {
                   v-for="folder in visibleFolders"
                   :key="folder.id"
                   class="group relative flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 transition hover:border-indigo-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                  :class="isSelected(folderKey(folder.id)) ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white'"
+                  :class="isMarked(folderKey(folder.id)) ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white'"
                   :data-item-key="folderKey(folder.id)"
                   :data-selected="isSelected(folderKey(folder.id)) ? 'true' : undefined"
-                  :aria-selected="isSelected(folderKey(folder.id))"
+                  :data-marked="isMarked(folderKey(folder.id)) ? 'true' : undefined"
+                  :aria-selected="isMarked(folderKey(folder.id))"
                   role="option"
                   :tabindex="tabIndexOf(folderKey(folder.id))"
                   @click="onItemClick($event, folderKey(folder.id))"
@@ -1030,7 +1039,7 @@ function folderMenuId(f: StorageFolder): string {
                   <button
                     class="absolute right-2 top-2 rounded-lg p-1.5 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100"
                     data-testid="item-menu"
-                    @click.stop="openMenuId = openMenuId === folderMenuId(folder) ? null : folderMenuId(folder)"
+                    @click.stop="toggleMenu(folderMenuId(folder), folderKey(folder.id))"
                   >
                     <MoreVertical :size="16" />
                   </button>
@@ -1116,10 +1125,11 @@ function folderMenuId(f: StorageFolder): string {
                   v-for="folder in visibleFolders"
                   :key="folder.id"
                   class="group relative flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                  :class="isSelected(folderKey(folder.id)) ? 'bg-indigo-50' : 'hover:bg-slate-50'"
+                  :class="isMarked(folderKey(folder.id)) ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : 'hover:bg-slate-50'"
                   :data-item-key="folderKey(folder.id)"
                   :data-selected="isSelected(folderKey(folder.id)) ? 'true' : undefined"
-                  :aria-selected="isSelected(folderKey(folder.id))"
+                  :data-marked="isMarked(folderKey(folder.id)) ? 'true' : undefined"
+                  :aria-selected="isMarked(folderKey(folder.id))"
                   role="option"
                   :tabindex="tabIndexOf(folderKey(folder.id))"
                   @click="onItemClick($event, folderKey(folder.id))"
@@ -1146,7 +1156,7 @@ function folderMenuId(f: StorageFolder): string {
                   <button
                     class="rounded-lg p-1.5 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100"
                     data-testid="item-menu"
-                    @click.stop="openMenuId = openMenuId === folderMenuId(folder) ? null : folderMenuId(folder)"
+                    @click.stop="toggleMenu(folderMenuId(folder), folderKey(folder.id))"
                   >
                     <MoreVertical :size="16" />
                   </button>
@@ -1238,10 +1248,11 @@ function folderMenuId(f: StorageFolder): string {
                   v-for="file in store.state.files"
                   :key="file.id"
                   class="group relative flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 transition hover:border-indigo-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                  :class="isSelected(fileKey(file.id)) ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white'"
+                  :class="isMarked(fileKey(file.id)) ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white'"
                   :data-item-key="fileKey(file.id)"
                   :data-selected="isSelected(fileKey(file.id)) ? 'true' : undefined"
-                  :aria-selected="isSelected(fileKey(file.id))"
+                  :data-marked="isMarked(fileKey(file.id)) ? 'true' : undefined"
+                  :aria-selected="isMarked(fileKey(file.id))"
                   role="option"
                   :tabindex="tabIndexOf(fileKey(file.id))"
                   @click="onItemClick($event, fileKey(file.id))"
@@ -1277,7 +1288,7 @@ function folderMenuId(f: StorageFolder): string {
                   <button
                     class="absolute right-2 top-2 rounded-lg p-1.5 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100"
                     data-testid="item-menu"
-                    @click.stop="openMenuId = openMenuId === `file-${file.id}` ? null : `file-${file.id}`"
+                    @click.stop="toggleMenu(`file-${file.id}`, fileKey(file.id))"
                   >
                     <MoreVertical :size="16" />
                   </button>
@@ -1367,10 +1378,11 @@ function folderMenuId(f: StorageFolder): string {
                       v-for="file in store.state.files"
                       :key="file.id"
                       class="group cursor-pointer border-b border-slate-100 last:border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                      :class="isSelected(fileKey(file.id)) ? 'bg-indigo-50' : 'hover:bg-slate-50'"
+                      :class="isMarked(fileKey(file.id)) ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : 'hover:bg-slate-50'"
                       :data-item-key="fileKey(file.id)"
                       :data-selected="isSelected(fileKey(file.id)) ? 'true' : undefined"
-                      :aria-selected="isSelected(fileKey(file.id))"
+                  :data-marked="isMarked(fileKey(file.id)) ? 'true' : undefined"
+                      :aria-selected="isMarked(fileKey(file.id))"
                       role="option"
                       :tabindex="tabIndexOf(fileKey(file.id))"
                       @click="onItemClick($event, fileKey(file.id))"
@@ -1408,7 +1420,7 @@ function folderMenuId(f: StorageFolder): string {
                         <button
                           class="rounded-lg p-1.5 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100"
                           data-testid="item-menu"
-                          @click.stop="openMenuId = openMenuId === `file-${file.id}` ? null : `file-${file.id}`"
+                          @click.stop="toggleMenu(`file-${file.id}`, fileKey(file.id))"
                         >
                           <MoreVertical :size="16" />
                         </button>
@@ -1664,18 +1676,18 @@ function folderMenuId(f: StorageFolder): string {
       @save="doRenameFile"
     />
 
-    <!-- Serial number mode for dropped folders -->
-    <DropSerialDialog
-      v-if="serialRequest"
-      :folders="serialRequest.folders"
-      :loose-files="serialRequest.looseFiles"
-      @close="serialRequest = null"
-      @confirm="confirmSerials"
+    <!-- Reference number mode for dropped folders -->
+    <DropReferensiDialog
+      v-if="referensiRequest"
+      :folders="referensiRequest.folders"
+      :loose-files="referensiRequest.looseFiles"
+      @close="referensiRequest = null"
+      @confirm="confirmReferensi"
     />
-    <DropSerialSettingsDialog
-      v-if="serialSettingsOpen"
-      @close="serialSettingsOpen = false"
-      @saved="(s) => store.toast('success', t(s.enabled ? 'storage.serialSavedOn' : 'storage.serialSavedOff'))"
+    <DropReferensiSettingsDialog
+      v-if="referensiSettingsOpen"
+      @close="referensiSettingsOpen = false"
+      @saved="(s) => store.toast('success', t(s.enabled ? 'storage.referensiSavedOn' : 'storage.referensiSavedOff'))"
     />
 
     <!-- Move folder -->

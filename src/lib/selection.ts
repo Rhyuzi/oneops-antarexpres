@@ -124,12 +124,21 @@ export function selectAllState(s: SelectionState, keys: readonly string[]): Sele
   return n === keys.length ? 'all' : 'some'
 }
 
-/** The list changed (navigation, search, paging, delete): drop gone keys, clamp indexes. */
-export function syncSelection(s: SelectionState, keys: readonly string[]): SelectionState {
+/**
+ * The list changed (navigation, search, paging, sorting, delete): drop gone keys.
+ * With the previous keys, active / anchor stay on the same ITEM (null when it is
+ * gone), so F2 never lands on a neighbour; without them the indexes are clamped.
+ */
+export function syncSelection(s: SelectionState, keys: readonly string[], prevKeys?: readonly string[]): SelectionState {
   const present = new Set(keys)
   const selected = new Set([...s.selected].filter((k) => present.has(k)))
   const base = new Set([...s.base].filter((k) => present.has(k)))
-  const fix = (i: number | null) => (i === null || !keys.length ? null : clamp(i, keys))
+  const fix = (i: number | null) => {
+    if (i === null || !keys.length) return null
+    if (!prevKeys) return clamp(i, keys)
+    const at = keys.indexOf(prevKeys[i])
+    return at < 0 ? null : at
+  }
   return { selected, anchor: fix(s.anchor), active: fix(s.active), base }
 }
 

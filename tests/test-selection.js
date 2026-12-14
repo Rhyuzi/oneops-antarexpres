@@ -184,6 +184,12 @@ test("list change (navigation / delete / paging) drops missing keys and clamps t
   assert.deepStrictEqual([s.anchor, s.active], [2, 2]);
   assert.deepStrictEqual(S.syncSelection(s, []).active, null);
 });
+test("list changed with the previous keys: active stays on the same item, null when it is gone", () => {
+  const prev = ["file:1", "file:2", "file:3"];
+  const s = S.focusItem(S.emptySelection(), prev, 1);
+  assert.strictEqual(S.syncSelection(s, ["file:3", "file:9", "file:2"], prev).active, 2);
+  assert.strictEqual(S.syncSelection(s, ["file:1", "file:3"], prev).active, null);
+});
 test("Esc clears the selection but keeps the focus", () => {
   let s = click(E, 3);
   s = S.clearSelection(s);
