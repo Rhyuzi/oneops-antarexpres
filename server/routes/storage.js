@@ -29,6 +29,7 @@ const bulk = require("../folderBulk");
 const storageDelete = require("../storageDelete");
 const folderTree = require("../folderTreeUpload");
 const deleteApproval = require("../deleteApproval");
+const dropSerial = require("../dropSerial");
 
 /**
  * Non-Super Admin delete of a protected item: create (or reuse) a pending
@@ -117,6 +118,9 @@ function validFolderName(name) {
   const n = name.trim();
   return n.length >= 1 && n.length <= 191 && !/[\r\n\0]/.test(n);
 }
+
+/** Characters that cannot be part of a folder / file name on disk or in a zip. */
+const UNSAFE_NAME = /[\\/:*?"<>|\u0000-\u001F]/;
 
 /** Extracts and validates the extension from a filename. */
 function extractExtension(name) {
@@ -1014,6 +1018,9 @@ router.put("/folders/:id", async (req, res) => {
           message: "Folder name must be 1–191 characters without line breaks.",
         });
       }
+      if (UNSAFE_NAME.test(name.trim()) || /^\.+$/.test(name.trim())) {
+        return res.status(400).json({ ok: false, code: "INVALID_NAME", message: 'The name may not contain \\ / : * ? " < > |' });
+      }
       const dupe = await query(
         `SELECT id FROM storage_folders
           WHERE parent_id ${existing.parent_id ? "= ?" : "IS NULL"} AND name = ?
@@ -1371,7 +1378,7 @@ router.get("/files", async (req, res) => {
 // POST /api/storage/files/upload-url — presigned PUT + pending record
 router.post("/files/upload-url", async (req, res) => {
   try {
-    const { folderId, fileName, fileSize, mimeType } = req.body || {};
+    const { folderId, fileName, fileSize, mimeType, serialNumber } = req.body || {};
     if (!folderId || folderId === "root") {
       return res.status(400).json({ ok: false, message: "folderId is required (uploads to the virtual root are not allowed)." });
     }
@@ -1382,7 +1389,7 @@ router.post("/files/upload-url", async (req, res) => {
 
     await authorizeFolder(req.user, fid, "can_upload");
 
-    const name = String(fileName || "");
+    let name = String(fileName || "");
     if (!name || name.length > 255 || /[\\/:*?"<>|\r\n\0]/.test(name)) {
       return res.status(400).json({ ok: false, message: "Invalid file name." });
     }
@@ -1392,6 +1399,21 @@ router.post("/files/upload-url", async (req, res) => {
         ok: false,
         message: `File type .${ext || "(none)"} is not allowed. Allowed: ${config.upload.allowedExtensions.join(", ")}`,
       });
+    }
+
+    // Folder drop with a serial number → "<serial number> - <file name>".
+    const originalName = name;
+    let serial = null;
+    if (serialNumber !== undefined && serialNumber !== null) {
+      if (!(await dropSerial.statusFor(req.user)).active) {
+        return res.status(403).json({
+          ok: false,
+          code: "DROP_SERIAL_INACTIVE",
+          message: "The serial number mode is switched off or not allowed for your role.",
+        });
+      }
+      serial = dropSerial.normalizeSerial(serialNumber);
+      name = dropSerial.withSerial(serial, name);
     }
 
     // Any size up to the single-PUT ceiling (5 GiB); above the warning
@@ -1426,6 +1448,7 @@ router.post("/files/upload-url", async (req, res) => {
       m: mime,
       n: name,
       u: req.user.id,
+      ...(serial ? { sn: serial, o: originalName } : {}),
       // Finalizing may come long after the PUT started (big files, slow links).
       e: completionDeadline(Date.now(), config.r2),
     });
@@ -1535,7 +1558,7 @@ router.post("/files/complete-upload", async (req, res) => {
       [
         fid,
         finalName,
-        baseName,
+        payload.o ? r2.sanitizeFilename(payload.o) : baseName,
         payload.m,
         extractExtension(baseName),
         Number(info.contentLength),
@@ -1558,7 +1581,7 @@ router.post("/files/complete-upload", async (req, res) => {
       userId: req.user.id, action: ACTIONS.FILE_UPLOAD, entityType: "file",
       entityId: result.insertId,
       after: { file_name: finalName, folder_id: fid, size: Number(info.contentLength), mime_type: payload.m },
-      metadata: { file_name: finalName, folder_id: fid, size: Number(info.contentLength), source: uploadSource },
+      metadata: { file_name: finalName, folder_id: fid, size: Number(info.contentLength), source: uploadSource, ...(payload.sn ? { serial_number: payload.sn, original_name: payload.o } : {}) },
       ip: clientIp(req),
     });
 
@@ -1684,8 +1707,16 @@ router.put("/files/:id", async (req, res) => {
     // Rename
     if (name !== undefined && name !== existing.file_name) {
       await authorizeFolder(req.user, Number(existing.folder_id), "can_rename");
-      const clean = r2.sanitizeFilename(name);
-      const ext = extractExtension(clean);
+      if (typeof name !== "string" || !name.trim()) {
+        return res.status(400).json({ ok: false, message: "Invalid file name." });
+      }
+      let clean = r2.sanitizeFilename(name);
+      let ext = extractExtension(clean);
+      // A name typed without its extension keeps the old one ("v1.2" ends in a number, not in an extension).
+      if ((!ext || /^\d+$/.test(ext)) && existing.file_extension) {
+        ext = existing.file_extension;
+        clean = r2.sanitizeFilename(`${clean.replace(/[. ]+$/, "")}.${ext}`);
+      }
       if (!clean || clean.length > 255) {
         return res.status(400).json({ ok: false, message: "Invalid file name." });
       }
@@ -1781,6 +1812,44 @@ router.delete("/files/:id", async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     return fail(res, err, err.status || 500);
+  }
+});
+
+// ===========================================================================
+// Settings: serial number mode for dropped folders (server/dropSerial.js)
+// ===========================================================================
+
+// GET /api/storage/settings — what applies to the current user; Super Admin also gets the roles
+router.get("/settings", async (req, res) => {
+  try {
+    const status = await dropSerial.statusFor(req.user);
+    if (req.user.roles.includes("super_admin")) status.roles = await dropSerial.grantedRoles();
+    return res.json({ ok: true, dropSerial: status });
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+// PUT /api/storage/settings { dropSerialEnabled } — Super Admin only
+router.put("/settings", requireSuperAdmin, async (req, res) => {
+  try {
+    const enabled = (req.body || {}).dropSerialEnabled;
+    if (typeof enabled !== "boolean") {
+      return res.status(400).json({ ok: false, message: "`dropSerialEnabled` must be true or false." });
+    }
+    const before = await dropSerial.isEnabled();
+    if (before !== enabled) {
+      await dropSerial.setEnabled(enabled, req.user);
+      await logAudit({
+        req,
+        userId: req.user.id, action: ACTIONS.STORAGE_SETTINGS_UPDATE, entityType: "setting", entityId: null,
+        before: { drop_serial_enabled: before }, after: { drop_serial_enabled: enabled },
+        metadata: { drop_serial_enabled: enabled }, ip: clientIp(req),
+      });
+    }
+    return res.json({ ok: true, dropSerial: { ...(await dropSerial.statusFor(req.user)), roles: await dropSerial.grantedRoles() } });
+  } catch (err) {
+    return fail(res, err);
   }
 });
 

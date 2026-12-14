@@ -73,8 +73,12 @@ function sanitizeFilename(name) {
     .replace(/[*?"<>|]/g, "_")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/^\.+/, "")
-    .slice(0, 120);
+    .replace(/^\.+/, "");
+  if (base.length > 120) {
+    // Shorten the name, never the extension.
+    const ext = (base.match(/\.[a-z0-9]{1,20}$/i) || [""])[0];
+    base = base.slice(0, 120 - ext.length).trim() + ext;
+  }
   return base.length ? base : "file";
 }
 

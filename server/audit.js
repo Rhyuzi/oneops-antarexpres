@@ -75,6 +75,7 @@ const ACTIONS = {
   FILE_MOVE: "file.move",
   FILE_DELETE: "file.delete",
   PERMISSION_UPDATE: "permission.update",
+  STORAGE_SETTINGS_UPDATE: "storage.settings_update",
   USER_LOGIN: "user.login",
   USER_LOGIN_FAILED: "user.login_failed",
   USER_LOGOUT: "user.logout",
@@ -115,6 +116,7 @@ const MODULE_RULES = [
   ["file.*", "data_warrior"],
   ["permission.*", "data_warrior"],
   ["delete_request.*", "data_warrior"],
+  ["storage.*", "data_warrior"],
   ["recheck.*", "number_rechecking"],
   ["loader.*", "loader"],
   ["master_data.*", "master_data"],
@@ -308,7 +310,8 @@ function describe(action, d, entityId) {
     case "folder.move": return x.to_path ? `Moved folder "${x.name || entityId}" from "${x.from_path}" to "${x.to_path}"` : `Moved folder "${x.name || entityId}"`;
     case "folder.delete": return `Deleted folder "${x.name || entityId}"${x.folders_deleted > 1 ? ` (${x.folders_deleted} folder(s) incl. subfolders)` : ""}${x.files_deleted ? `, ${x.files_deleted} file(s)` : ""}${x.r2_failed ? ` — ${x.r2_failed} storage object(s) queued for cleanup` : ""}`;
     case "permission.update": return `Changed folder permissions of "${x.folder || entityId}"`;
-    case "file.upload": return `Uploaded "${x.file_name || entityId}"${x.source === "drop" ? " (drag & drop)" : x.source === "paste" ? " (paste)" : x.source === "employee_form" ? " (employee detail form)" : ""}`;
+    case "file.upload": return `Uploaded "${x.file_name || entityId}"${x.source === "drop" ? " (drag & drop)" : x.source === "paste" ? " (paste)" : x.source === "employee_form" ? " (employee detail form)" : ""}${x.serial_number ? ` with serial number "${x.serial_number}"` : ""}`;
+    case "storage.settings_update": return `Turned ${x.drop_serial_enabled ? "on" : "off"} the serial number mode for dropped folders`;
     case "file.download": return `Downloaded "${x.file_name || entityId}"`;
     case "file.preview": return `Previewed "${x.file_name || entityId}"`;
     case "file.rename": return `Renamed file "${x.from || ""}" → "${x.to || ""}"`;

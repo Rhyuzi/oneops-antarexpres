@@ -18,6 +18,7 @@ import {
   PackageOpen,
   Pencil,
   FolderInput,
+  Hash,
   Shield,
   Trash2,
   Upload,
@@ -36,6 +37,9 @@ import ToastStack from '../components/storage/ToastStack.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import BulkFolderDialog from '../components/storage/BulkFolderDialog.vue'
 import MoveDialog from '../components/storage/MoveDialog.vue'
+import RenameDialog from '../components/storage/RenameDialog.vue'
+import DropSerialDialog from '../components/storage/DropSerialDialog.vue'
+import DropSerialSettingsDialog from '../components/storage/DropSerialSettingsDialog.vue'
 import type { MoveContext } from '../lib/folderTree'
 import {
   clearSelection,
@@ -55,7 +59,9 @@ import {
   type NavKey,
   type SelectionState,
 } from '../lib/selection'
-import { collectDataTransfer } from '../lib/localDrop'
+import { collectDataTransfer, type LocalEntry } from '../lib/localDrop'
+import { foldersNeedingSerial, type DropFolder } from '../lib/dropSerial'
+import { isRenameShortcut, isTypingTarget, renameKey } from '../lib/rename'
 import { useAsyncAction, useKeyedActions } from '../composables/useAsyncAction'
 import { formatNumber, t, tn, type MessageKey } from '../i18n'
 import { apiErrorMessage, localizeMessage } from '../i18n/systemMessages'
@@ -69,6 +75,7 @@ import {
   getSelectionDownloadSummary,
   selectionDownloadUrl,
   getDownloadUrl,
+  getDropSerial,
   bulkDelete,
   listDeleteRequests,
   listNotifications,
@@ -86,10 +93,8 @@ const showCreateFolder = ref(false)
 const newFolderName = ref('')
 const newFolderDesc = ref('')
 const renameTarget = ref<StorageFolder | null>(null)
-const renameValue = ref('')
 const moveTarget = ref<StorageFolder | null>(null)
 const fileRenameTarget = ref<StorageFile | null>(null)
-const fileRenameValue = ref('')
 const fileMoveTarget = ref<StorageFile | null>(null)
 const fileDeleteTarget = ref<StorageFile | null>(null)
 const folderDeleteTarget = ref<StorageFolder | null>(null)
@@ -468,12 +473,61 @@ const createFolderAction = useAsyncAction(async (): Promise<void> => {
   }
 })
 
-function doRenameFolder(): void {
+// -- rename (⋮ menu or F2 on the focused / only selected item) ---------------------------
+/** Other names in the same folder (searching on Root lists files of several folders). */
+const renameSiblings = computed(() => {
+  const folder = renameTarget.value
+  if (folder) return visibleFolders.value.filter((f) => f.id !== folder.id).map((f) => f.name)
+  const file = fileRenameTarget.value
+  return file ? store.state.files.filter((f) => f.id !== file.id && f.folder_id === file.folder_id).map((f) => f.file_name) : []
+})
+function closeRename(): void {
+  renameTarget.value = null
+  fileRenameTarget.value = null
+  focusActive()
+}
+/** The list may be sorted differently after a rename: keep the focus on the renamed item. */
+function finishRename(key: string): void {
+  selection.value = focusItem(selection.value, itemKeys.value, itemKeys.value.indexOf(key))
+  closeRename()
+}
+/** Anything open on top of the list: F2 belongs to it, not to the items behind it. */
+const dialogOpen = computed(() =>
+  Boolean(
+    renameTarget.value || fileRenameTarget.value || moveTarget.value || fileMoveTarget.value ||
+    folderDeleteTarget.value || fileDeleteTarget.value || previewFile.value || permissionFolder.value || ruleTarget.value ||
+    serialRequest.value || serialSettingsOpen.value || showCreateFolder.value || showBulkFolders.value ||
+    bulkDeleteOpen.value || bulkMoveOpen.value || deleteRequestsOpen.value || mobileTreeOpen.value
+  )
+)
+function onRenameKey(e: KeyboardEvent): void {
+  if (!isRenameShortcut(e) || dialogOpen.value) return
+  e.preventDefault()
+  closeAllMenus()
+  const i = selection.value.active
+  const found = renameKey(selectedKeys.value, i === null ? null : itemKeys.value[i] ?? null)
+  if ('problem' in found) {
+    store.toast('info', t(found.problem === 'many' ? 'storage.renamePickOne' : 'storage.renamePickItem'))
+    return
+  }
+  const id = Number(found.key.split(':')[1])
+  const folder = found.key.startsWith('folder:') ? visibleFolders.value.find((f) => f.id === id) : undefined
+  const file = folder ? undefined : store.state.files.find((f) => f.id === id)
+  if (folder ? !folder.permissions.can_rename : !fileCaps.value?.can_rename) {
+    store.toast('error', t('storage.renameNotAllowed'))
+    return
+  }
+  if (folder) renameTarget.value = folder
+  else if (file) fileRenameTarget.value = file
+}
+onMounted(() => window.addEventListener('keydown', onRenameKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onRenameKey))
+
+function doRenameFolder(name: string): void {
   const target = renameTarget.value
-  const name = renameValue.value.trim()
-  if (!target || !name) return
+  if (!target) return
   void folderOps.run(target.id, 'rename', async () => {
-    if (await store.renameFolder(target.id, name)) renameTarget.value = null
+    if (await store.renameFolder(target.id, name)) finishRename(folderKey(target.id))
   })
 }
 
@@ -493,10 +547,9 @@ function doDeleteFolder(): void {
   })
 }
 
-function doRenameFile(): void {
+function doRenameFile(name: string): void {
   const target = fileRenameTarget.value
-  const name = fileRenameValue.value.trim()
-  if (!target || !name) return
+  if (!target) return
   void fileOps.run(target.id, 'rename', () => renameFile(target, name))
 }
 
@@ -504,8 +557,8 @@ async function renameFile(target: StorageFile, name: string): Promise<void> {
   try {
     await updateFile(target.id, { name })
     store.toast('success', t('storage.fileRenamed'))
-    fileRenameTarget.value = null
     await store.refreshFiles()
+    finishRename(fileKey(target.id))
   } catch (err) {
     store.toast('error', apiErrorMessage(err, 'storage.renameFailed'))
   }
@@ -581,19 +634,48 @@ function openFilePicker(): void {
 /** Drop target: a folder (files + new sub-folders) or Root (folders only, Super Admin). */
 const dropAllowed = computed(() => canUpload.value || (isRoot.value && auth.isSuperAdmin))
 
+/** Serial number mode: the drop waits here until every folder has its serial number. */
+const serialRequest = ref<{ entries: LocalEntry[]; source: 'drop' | 'paste'; folders: DropFolder[]; looseFiles: number } | null>(null)
+const serialSettingsOpen = ref(false)
+
+/** Asks for serial numbers when folders are dropped and the mode applies to this user; a normal upload otherwise. */
+async function startLocalUpload(entries: LocalEntry[], source: 'drop' | 'paste'): Promise<void> {
+  if (!entries.length || serialRequest.value) return
+  const { folders, looseFiles } = foldersNeedingSerial(entries)
+  if (folders.length) {
+    let active: boolean
+    try {
+      // Read for every drop: a Super Admin may have switched the mode meanwhile.
+      active = (await getDropSerial()).active
+    } catch (err) {
+      store.toast('error', apiErrorMessage(err, 'storage.serialSettingsLoadFailed'))
+      return
+    }
+    if (active) {
+      serialRequest.value = { entries, source, folders, looseFiles }
+      return
+    }
+  }
+  await store.uploadLocal(entries, source)
+}
+function confirmSerials(serials: Map<string, string>): void {
+  const req = serialRequest.value
+  serialRequest.value = null
+  if (req) void store.uploadLocal(req.entries, req.source, serials)
+}
+
 /** Drag & drop from the local file manager: files and whole folders (merged into same-named folders). */
 async function onDrop(ev: DragEvent): Promise<void> {
   dragOver.value = false
   if (!dropAllowed.value) return
   // Entries must be read synchronously inside the event (collectDataTransfer does that first).
   const entries = await collectDataTransfer(ev.dataTransfer)
-  if (entries.length) await store.uploadLocal(entries, 'drop')
+  await startLocalUpload(entries, 'drop')
 }
 
 /** Ctrl/Cmd+V with files on the clipboard → upload to the current folder. */
 async function onPaste(ev: ClipboardEvent): Promise<void> {
-  const target = ev.target as HTMLElement | null
-  if (target && (target.closest('input, textarea, select, [contenteditable="true"]'))) return
+  if (isTypingTarget(ev.target)) return
   const dt = ev.clipboardData
   if (!dt || !Array.from(dt.items || []).some((i) => i.kind === 'file')) return
   ev.preventDefault()
@@ -602,7 +684,7 @@ async function onPaste(ev: ClipboardEvent): Promise<void> {
     return
   }
   const entries = await collectDataTransfer(dt)
-  if (entries.length) await store.uploadLocal(entries, 'paste')
+  await startLocalUpload(entries, 'paste')
 }
 const pasteListener = (ev: ClipboardEvent) => void onPaste(ev)
 onMounted(() => window.addEventListener('paste', pasteListener))
@@ -632,6 +714,9 @@ function folderMenuId(f: StorageFolder): string {
             class="absolute -right-1.5 -top-1.5 min-w-[1.25rem] rounded-full bg-rose-600 px-1.5 text-center text-[11px] font-bold leading-5 text-white"
             data-testid="delete-requests-badge"
           >{{ formatNumber(approvalBadge) }}</span>
+        </button>
+        <button v-if="auth.isSuperAdmin" class="btn btn-secondary" data-testid="serial-settings-btn" @click="serialSettingsOpen = true">
+          <Hash :size="16" /> {{ t('storage.serialSettingsButton') }}
         </button>
         <button
           v-if="canCreateFolder"
@@ -983,7 +1068,7 @@ function folderMenuId(f: StorageFolder): string {
                       v-if="folder.permissions.can_rename"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                       :disabled="folderOps.isBusy(folder.id)"
-                      @click="renameTarget = folder; renameValue = folder.name"
+                      @click="closeAllMenus(); renameTarget = folder"
                     >
                       <Pencil :size="15" /> {{ t('common.rename') }}
                     </button>
@@ -1098,7 +1183,7 @@ function folderMenuId(f: StorageFolder): string {
                       v-if="folder.permissions.can_rename"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                       :disabled="folderOps.isBusy(folder.id)"
-                      @click="renameTarget = folder; renameValue = folder.name"
+                      @click="closeAllMenus(); renameTarget = folder"
                     >
                       <Pencil :size="15" /> {{ t('common.rename') }}
                     </button>
@@ -1231,7 +1316,7 @@ function folderMenuId(f: StorageFolder): string {
                       v-if="fileCaps?.can_rename"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                       :disabled="fileOps.isBusy(file.id)"
-                      @click="fileRenameTarget = file; fileRenameValue = file.file_name"
+                      @click="closeAllMenus(); fileRenameTarget = file"
                     >
                       <Pencil :size="15" /> {{ t('common.rename') }}
                     </button>
@@ -1360,7 +1445,7 @@ function folderMenuId(f: StorageFolder): string {
                             v-if="fileCaps?.can_rename"
                             class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                             :disabled="fileOps.isBusy(file.id)"
-                            @click="fileRenameTarget = file; fileRenameValue = file.file_name"
+                            @click="closeAllMenus(); fileRenameTarget = file"
                           >
                             {{ t('common.rename') }}
                           </button>
@@ -1559,31 +1644,39 @@ function folderMenuId(f: StorageFolder): string {
       @done="store.refreshFolders()"
     />
 
-    <!-- Rename folder -->
-    <Teleport to="body">
-      <div
-        v-if="renameTarget"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
-        @click.self="renameTarget = null"
-      >
-        <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-          <h3 class="section-title mb-4">{{ t('storage.renameFolder') }}</h3>
-          <input v-model="renameValue" class="input" type="text" maxlength="191" autofocus @keyup.enter="doRenameFolder" />
-          <div class="mt-4 flex justify-end gap-3">
-            <button class="btn btn-secondary" @click="renameTarget = null">{{ t('common.cancel') }}</button>
-            <LoadingButton
-              class="btn btn-primary"
-              :loading-text="t('common.renaming')"
-              :loading="folderOps.isPending(renameTarget.id, 'rename')"
-              :disabled="!renameValue.trim() || folderOps.isBusy(renameTarget.id)"
-              @click="doRenameFolder"
-            >
-              {{ t('common.rename') }}
-            </LoadingButton>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <!-- Rename folder / file -->
+    <RenameDialog
+      v-if="renameTarget"
+      kind="folder"
+      :name="renameTarget.name"
+      :siblings="renameSiblings"
+      :busy="folderOps.isBusy(renameTarget.id)"
+      @close="closeRename"
+      @save="doRenameFolder"
+    />
+    <RenameDialog
+      v-if="fileRenameTarget"
+      kind="file"
+      :name="fileRenameTarget.file_name"
+      :siblings="renameSiblings"
+      :busy="fileOps.isBusy(fileRenameTarget.id)"
+      @close="closeRename"
+      @save="doRenameFile"
+    />
+
+    <!-- Serial number mode for dropped folders -->
+    <DropSerialDialog
+      v-if="serialRequest"
+      :folders="serialRequest.folders"
+      :loose-files="serialRequest.looseFiles"
+      @close="serialRequest = null"
+      @confirm="confirmSerials"
+    />
+    <DropSerialSettingsDialog
+      v-if="serialSettingsOpen"
+      @close="serialSettingsOpen = false"
+      @saved="(s) => store.toast('success', t(s.enabled ? 'storage.serialSavedOn' : 'storage.serialSavedOff'))"
+    />
 
     <!-- Move folder -->
     <MoveDialog
@@ -1622,32 +1715,6 @@ function folderMenuId(f: StorageFolder): string {
               @click="doDeleteFolder"
             >
               {{ t('common.delete') }}
-            </LoadingButton>
-          </div>
-        </div>
-      </div>
-    </Teleport>
-
-    <!-- Rename file -->
-    <Teleport to="body">
-      <div
-        v-if="fileRenameTarget"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
-        @click.self="fileRenameTarget = null"
-      >
-        <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-          <h3 class="section-title mb-4">{{ t('storage.renameFile') }}</h3>
-          <input v-model="fileRenameValue" class="input" type="text" maxlength="255" autofocus @keyup.enter="doRenameFile" />
-          <div class="mt-4 flex justify-end gap-3">
-            <button class="btn btn-secondary" @click="fileRenameTarget = null">{{ t('common.cancel') }}</button>
-            <LoadingButton
-              class="btn btn-primary"
-              :loading-text="t('common.renaming')"
-              :loading="fileOps.isPending(fileRenameTarget.id, 'rename')"
-              :disabled="!fileRenameValue.trim() || fileOps.isBusy(fileRenameTarget.id)"
-              @click="doRenameFile"
-            >
-              {{ t('common.rename') }}
             </LoadingButton>
           </div>
         </div>

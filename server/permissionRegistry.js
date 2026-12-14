@@ -72,6 +72,13 @@ const PERMISSIONS = [
     description: "Delete (also requires folder-level can_delete)",
   },
   {
+    key: "data_warrior.drop_serial",
+    module: "data_warrior",
+    feature: "Serial number on folder drop",
+    action: "upload",
+    description: 'Files of a dropped folder are stored as "<serial number> - <file name>" while a Super Admin has the mode switched on',
+  },
+  {
     key: "data_warrior.manage_permissions",
     module: "data_warrior",
     feature: "Manage folder permissions",

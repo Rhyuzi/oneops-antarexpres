@@ -282,6 +282,8 @@ export async function requestUploadUrl(payload: {
   fileName: string
   fileSize: number
   mimeType: string
+  /** Folder drop in serial number mode: the server stores "<serial> - <fileName>". */
+  serialNumber?: string
 }): Promise<{ uploadUrl: string; objectKey: string; uploadToken: string; expiresIn: number; largeFile?: boolean; warnMb?: number }> {
   const resp = await axios.post('/api/storage/files/upload-url', payload)
   return resp.data
@@ -312,6 +314,26 @@ export function putFileToR2(
       )
     xhr.send(file)
   })
+}
+
+/** Serial number mode for dropped folders (server/dropSerial.js). */
+export interface DropSerialStatus {
+  /** Switched on by a Super Admin. */
+  enabled: boolean
+  /** The user's role may use it. */
+  allowed: boolean
+  /** enabled and allowed: a folder drop asks for a serial number. */
+  active: boolean
+  /** Super Admin only: roles with the permission. */
+  roles?: Array<{ id: number; name: string }>
+}
+
+export async function getDropSerial(): Promise<DropSerialStatus> {
+  return (await axios.get('/api/storage/settings')).data.dropSerial
+}
+
+export async function setDropSerialEnabled(enabled: boolean): Promise<DropSerialStatus> {
+  return (await axios.put('/api/storage/settings', { dropSerialEnabled: enabled })).data.dropSerial
 }
 
 /** Where an upload came from (audit trail): the Upload button, drag & drop or paste. */

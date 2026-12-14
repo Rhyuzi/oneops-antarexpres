@@ -19,6 +19,7 @@ import {
 import { formatBytes, t } from '../i18n'
 import { apiErrorMessage, localizeMessage } from '../i18n/systemMessages'
 import { dirKey, planLocalUpload, type LocalEntry } from '../lib/localDrop'
+import { topKey, withSerial } from '../lib/dropSerial'
 
 /** Result of a drag & drop / paste upload (also shown as notifications). */
 export interface LocalUploadSummary {
@@ -308,8 +309,14 @@ export const storageStore = {
    * Drag & drop / paste from the local file manager into the current folder:
    * the folder tree is created first (a folder whose name already exists is
    * reused = merged, never duplicated), then every file goes to its folder.
+   * `serials` (serial number mode): top folder key → serial number, so its
+   * files are stored as "<serial> - <file name>".
    */
-  async uploadLocal(entries: LocalEntry[], source: 'drop' | 'paste' = 'drop'): Promise<LocalUploadSummary> {
+  async uploadLocal(
+    entries: LocalEntry[],
+    source: 'drop' | 'paste' = 'drop',
+    serials?: ReadonlyMap<string, string>
+  ): Promise<LocalUploadSummary> {
     const summary: LocalUploadSummary = { created: 0, merged: [], uploaded: 0, failed: 0, skippedRootFiles: 0 }
     const plan = planLocalUpload(entries)
     if (!plan.folderPaths.length && !plan.fileCount) return summary
@@ -342,7 +349,8 @@ export const storageStore = {
           summary.skippedRootFiles += group.files.length
           continue
         }
-        const r = await this.uploadFilesTo(target, group.files, { source, quiet: true })
+        const serial = group.dir ? serials?.get(topKey(group.dir)) : undefined
+        const r = await this.uploadFilesTo(target, group.files, { source, quiet: true, serial })
         summary.uploaded += r.uploaded
         summary.failed += r.failed
       }
@@ -363,7 +371,7 @@ export const storageStore = {
   async uploadFilesTo(
     folderId: number,
     files: File[],
-    opts: { source?: UploadSource; quiet?: boolean } = {}
+    opts: { source?: UploadSource; quiet?: boolean; serial?: string } = {}
   ): Promise<{ uploaded: number; failed: number }> {
     const result = { uploaded: 0, failed: 0 }
     const accepted = files.filter((file) => !uploadsInFlight.has(uploadKey(folderId, file)))
@@ -377,7 +385,7 @@ export const storageStore = {
       const itemId = `up-${toastSeq++}`
       state.uploads.push({
         id: itemId,
-        name: file.name,
+        name: opts.serial ? withSerial(opts.serial, file.name) : file.name,
         size: file.size,
         progress: 0,
         status: 'uploading',
@@ -390,6 +398,7 @@ export const storageStore = {
           fileName: file.name,
           fileSize: file.size,
           mimeType: file.type || 'application/octet-stream',
+          serialNumber: opts.serial,
         })
         // Large files are allowed — warn (the threshold comes from the server) and go on.
         if (largeFile) {
