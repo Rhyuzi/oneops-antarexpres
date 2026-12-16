@@ -10,6 +10,7 @@ export function landingRouteName(): string {
   if (authStore.can('loader.view')) return 'kodepos-loader'
   if (authStore.can('incentive.view')) return 'incentive'
   if (authStore.can('employee.view')) return 'employees'
+  if (authStore.can('pdf_converter.view')) return 'pdf-converter'
   if (authStore.can('master_data.view')) return 'master-data-hubs'
   if (authStore.can('account_management.view')) return 'access-management-accounts'
   if (authStore.can('audit_trail.view')) return 'audit-trail'

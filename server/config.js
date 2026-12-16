@@ -130,6 +130,11 @@ const config = {
     documentFolderPath: env.EMPLOYEE_DOCUMENT_FOLDER || "Archive/data karyawan",
   },
 
+  // --- ZIP PDF → JPG (server/pdfConverter) -------------------------------------
+  pdfConverter: {
+    maxUploadBytes: int(env.PDF_ZIP_MAX_MB, 100) * 1024 * 1024,
+  },
+
   // --- SMTP (cPanel mailbox) --------------------------------------------------
   smtp: {
     host: env.SMTP_HOST || "",

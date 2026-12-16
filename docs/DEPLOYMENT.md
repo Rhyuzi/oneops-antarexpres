@@ -104,7 +104,9 @@ it automatically when present.
 - Passenger loads `server/index.js` (the startup file) and keeps it running;
   no `npm start` needed.
 - The server needs **no writable filesystem** for file storage — documents
-  live in R2, metadata in MySQL. No uploads directory to back up.
+  live in R2, metadata in MySQL. No uploads directory to back up. Only
+  ZIP PDF → JPG uses the OS temp folder (up to ~2 GB for the largest allowed
+  job), and cleans it up itself.
 - Logs: cPanel → Metrics → Errors, or Setup Node.js App → your app → logs.
 - If the app shows an old build after redeploying, Restart again — Passenger
   caches the running process.

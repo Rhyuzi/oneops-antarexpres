@@ -50,6 +50,9 @@ const ACTIONS = {
   INCENTIVE_CALCULATED: "incentive.calculated",
   INCENTIVE_EXPORTED: "incentive.exported",
   INCENTIVE_SETTINGS_UPDATED: "incentive.settings_updated",
+  PDF_CONVERTER_CONVERTED: "pdf_converter.converted",
+  PDF_CONVERTER_FAILED: "pdf_converter.failed",
+  PDF_CONVERTER_DOWNLOADED: "pdf_converter.downloaded",
   EMPLOYEE_CREATED: "employee.created",
   EMPLOYEE_UPDATED: "employee.updated",
   EMPLOYEE_DELETED: "employee.deleted",
@@ -95,6 +98,7 @@ const MODULE_LABELS = {
   master_data: "Master Data",
   incentive: "Insentif",
   employee: "Data Karyawan",
+  pdf_converter: "ZIP PDF → JPG",
   system: "System",
   other: "Other",
 };
@@ -122,6 +126,7 @@ const MODULE_RULES = [
   ["master_data.*", "master_data"],
   ["incentive.*", "incentive"],
   ["employee.*", "employee"],
+  ["pdf_converter.*", "pdf_converter"],
   ["smtp.*", "system"],
 ].map(([pattern, module]) => ({
   prefix: pattern.endsWith("*"),
@@ -341,6 +346,9 @@ function describe(action, d, entityId) {
     case "incentive.calculated": return `Calculated incentive${x.period ? ` ${x.period}` : ""} from "${x.file || "?"}" (${x.gerai || 0} gerai${Array.isArray(x.areas) && x.areas.length ? `: ${x.areas.join(", ")}` : ""})`;
     case "incentive.exported": return `Exported "${x.output || "INSENTIF.xlsx"}" from "${x.file || "?"}" (${x.gerai || 0} gerai)`;
     case "incentive.settings_updated": return `Changed incentive settings (${x.coordinators || 0} district coordinator(s), ${x.asscord || 0} ASSCORD gerai${Array.isArray(x.kpi_areas) && x.kpi_areas.length ? `, KPI matrix: ${x.kpi_areas.join(", ")}` : ""})`;
+    case "pdf_converter.converted": return `Converted ${x.converted || 0} of ${x.pdfs || 0} PDF file(s) in "${x.file || "?"}" to ${x.pages || 0} JPG${x.failed ? ` (${x.failed} could not be converted)` : ""}`;
+    case "pdf_converter.failed": return `Converting "${x.file || "?"}" to JPG failed${x.error ? `: ${x.error}` : ""}`;
+    case "pdf_converter.downloaded": return `Downloaded "${x.output || "?"}" (${x.pages || 0} JPG)`;
     case "employee.created": return `Created employee "${x.nik || entityId || "?"}"${x.branch ? ` in ${x.branch}` : ""}${x.department ? ` (${x.department})` : ""}`;
     case "employee.updated": return `Updated employee "${x.nik || entityId || "?"}"${x.branch ? ` (${x.branch}${x.department ? `, ${x.department}` : ""})` : ""}`;
     case "employee.deleted": return `Deleted employee "${x.nik || entityId || "?"}"${x.branch ? ` of ${x.branch}` : ""}`;

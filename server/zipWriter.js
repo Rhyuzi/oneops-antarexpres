@@ -56,8 +56,10 @@ function writeTo(out, buf) {
     if (out.destroyed) return reject(new Error("client disconnected"));
     if (out.write(buf)) resolve();
     else {
-      out.once("drain", resolve);
-      out.once("error", reject);
+      const onDrain = () => { out.removeListener("error", onError); resolve(); };
+      const onError = (err) => { out.removeListener("drain", onDrain); reject(err); };
+      out.once("drain", onDrain);
+      out.once("error", onError);
     }
   });
 }

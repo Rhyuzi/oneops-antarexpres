@@ -31,6 +31,7 @@ const loaderRouter = require("./routes/loader");
 const masterDataRouter = require("./routes/masterData");
 const incentiveRouter = require("./routes/incentive");
 const employeesRouter = require("./routes/employees");
+const pdfConverterRouter = require("./routes/pdfConverter");
 const employeeDetailPublicRouter = require("./routes/employeeDetailPublic");
 const { auditHealth } = require("./audit");
 
@@ -119,6 +120,8 @@ app.use("/api/master-data", auth.requireAuth, requirePermission("master_data.vie
 app.use("/api/incentive", auth.requireAuth, requirePermission("incentive.view"), express.json({ limit: "30mb" }), incentiveRouter);
 // Data Karyawan: create + bulk upload (employee.view; .create / .manage_master per route). Files as base64.
 app.use("/api/employees", auth.requireAuth, requirePermission("employee.view"), express.json({ limit: "30mb" }), employeesRouter);
+// ZIP PDF → JPG (pdf_converter.view). The .zip is the raw request body, streamed to a temp file.
+app.use("/api/pdf-converter", auth.requireAuth, requirePermission("pdf_converter.view"), pdfConverterRouter);
 // Number Rechecking proxy. Its auth + module gates live ON the /awb-detail
 // route inside the router — never put middleware on a bare "/api" mount,
 // or it runs for every /api/* request (that bug blocked password reset).
@@ -167,6 +170,9 @@ async function start() {
   // Loader API jobs live in memory: any left "running"/"paused" by a previous
   // process can't continue → mark them interrupted (history stays accurate).
   await require("./loader/jobs").markInterruptedJobs();
+
+  // Temp files of conversions a previous process could not finish.
+  void require("./pdfConverter/jobs").cleanupStale();
 
   app.listen(PORT, () => {
     console.log(`[oneops] backend listening on http://localhost:${PORT}`);

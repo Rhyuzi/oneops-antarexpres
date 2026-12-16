@@ -122,6 +122,7 @@ test("untranslated (identical) values are only product names / technical terms",
     "Kota", "KOTA PENGIRIM",
     // Resi issue notes: list separator, the same in both languages.
     " | ",
+    "ZIP PDF → JPG",
     // Insentif: module name and the INSENTIF workbook column / sheet terms, identical in both languages.
     "Insentif", "INSENTIF", "INSENTIF COORD", "INSENTIF ASSCORD", "INSENTIF COD", "DISTRIC COORD", "SLA_PERFORMANCE",
     "COD_TRANSFERRED", "GRANULAR_AREA", "BREAKDOWN {code}", "Grand Total", "Total", "Gerai", "Tier", "Tier {n}", "Fee",

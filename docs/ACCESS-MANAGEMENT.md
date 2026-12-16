@@ -33,6 +33,7 @@ mirrors the state to hide/disable UI affordances.
 | Data Warrior | `data_warrior.download` | Download files |
 | Data Warrior | `data_warrior.preview` | Inline preview |
 | Data Warrior | `data_warrior.rename` | Rename files/folders |
+| ZIP PDF → JPG | `pdf_converter.view` | Convert the PDFs of a ZIP to JPG and download the result |
 | Data Warrior | `data_warrior.drop_referensi` | No referensi on folder drop (while a Super Admin has the mode on) |
 | Data Warrior | `data_warrior.move` | Move files/folders |
 | Data Warrior | `data_warrior.delete` | Delete files/folders |

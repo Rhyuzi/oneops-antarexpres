@@ -87,6 +87,12 @@ const routes = [
         component: () => import('../views/EmployeesView.vue'),
         meta: { titleKey: 'nav.employees', permission: 'employee.view' },
       },
+      {
+        path: 'pdf-converter',
+        name: 'pdf-converter',
+        component: () => import('../views/PdfConverterView.vue'),
+        meta: { titleKey: 'nav.pdfConverter', permission: 'pdf_converter.view' },
+      },
       // Master Data — loader reference data CRUD (one route per tab).
       { path: 'master-data', redirect: { name: 'master-data-hubs' } },
       {

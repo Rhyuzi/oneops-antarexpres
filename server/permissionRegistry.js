@@ -281,6 +281,15 @@ const PERMISSIONS = [
     description: "Edit the KPI matrix, area schemes, district coordinators and assistant coordinators",
   },
 
+  // --- ZIP PDF → JPG (migration 026) -------------------------------------------
+  {
+    key: "pdf_converter.view",
+    module: "pdf_converter",
+    feature: "Access module",
+    action: "view",
+    description: "Open ZIP PDF → JPG, convert the PDF files of a ZIP to JPG and download the result",
+  },
+
   // --- Data Karyawan (migration 020) -----------------------------------------
   {
     key: "employee.view",
@@ -361,6 +370,7 @@ const MODULE_LABELS = {
   master_data: "Master Data",
   incentive: "Insentif",
   employee: "Data Karyawan",
+  pdf_converter: "ZIP PDF → JPG",
 };
 
 function isValidKey(key) {

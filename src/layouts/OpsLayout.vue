@@ -22,6 +22,7 @@ import {
   PanelLeftOpen,
   UserCog,
   X,
+  FileImage,
   IdCard,
 } from 'lucide-vue-next'
 import { authStore } from '../stores/auth'
@@ -78,6 +79,7 @@ const navGroups = computed(() => {
         { name: 'kodepos-loader', label: 'nav.kodeposLoader', icon: Wand2, permission: 'loader.view' },
         { name: 'incentive', label: 'nav.incentive', icon: BadgeDollarSign, permission: 'incentive.view' },
         { name: 'employees', label: 'nav.employees', icon: IdCard, permission: 'employee.view' },
+        { name: 'pdf-converter', label: 'nav.pdfConverter', icon: FileImage, permission: 'pdf_converter.view' },
       ],
     },
   ]

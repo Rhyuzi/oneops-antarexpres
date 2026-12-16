@@ -93,6 +93,18 @@ Notifications render as a social feed (`NotificationFeed.vue`, helpers in `src/l
 
 UI: the **Delete requests** button in the Data Warrior header shows a badge: the pending count for Super Admin, unread notifications for everyone else. It opens a panel with Pending / Approved / Rejected / All filters and counts, the viewer's notifications, and ACC / Reject buttons with confirmation (Reject takes an optional reason) for Super Admin only. The delete confirm dialog warns non-Super Admins when the item is protected.
 
+## ZIP PDF → JPG
+
+Permission `pdf_converter.view`. One job per user, one conversion at a time; jobs live in memory, files in the OS temp folder.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/pdf-converter` | `{maxUploadBytes, job}` |
+| POST | `/api/pdf-converter/jobs?name=a.zip&locale=id` | Body = the ZIP itself (`Content-Type: application/zip`) → `202 {job}`. Limits: 100 MB upload (`PDF_ZIP_MAX_MB`), 500 MB extracted, 2000 files, 2000 pages |
+| GET | `/api/pdf-converter/jobs/:id` | Progress / result |
+| GET | `/api/pdf-converter/jobs/:id/download` | The new ZIP; deleted from the server after a complete download, or after 30 minutes |
+| DELETE | `/api/pdf-converter/jobs/:id` | Cancel / discard |
+
 ## Storage — Files
 
 | Method | Path | Permission | Description |
