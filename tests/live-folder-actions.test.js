@@ -192,9 +192,56 @@ async function main() {
       assert.strictEqual((await request("GET", "/api/storage/download-selection?files=999999999")).status, 404);
     });
 
-    await test("download all: empty folder → 404 FOLDER_EMPTY", async () => {
-      const r = await request("GET", `/api/storage/folders/${empty}/download-all`);
-      assert.deepStrictEqual([r.status, r.json.code], [404, "FOLDER_EMPTY"]);
+    // E/ has only empty folders (E1/Deep, E2); M/ mixes: M/m.txt, M/Kosong
+    const E = await addFolder(`e2e-empty-${SUFFIX}`, null);
+    const E1 = await addFolder("E1", E);
+    await addFolder("Deep", E1);
+    const E2 = await addFolder("E2", E);
+    const M = await addFolder(`e2e-mixed-${SUFFIX}`, null);
+    await addFolder("Kosong", M);
+    await addFile(M, "m.txt", "MMM");
+    const zipNames = async (path) => {
+      const r = await request("GET", path);
+      assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+      return Object.keys((await JSZip.loadAsync(r.buf, { checkCRC32: true, createFolders: false })).files).sort();
+    };
+
+    await test("only empty folders (also nested): a zip with just the folders, for both downloads, audited", async () => {
+      const R = `e2e-empty-${SUFFIX}`;
+      let s = await request("GET", `/api/storage/folders/${E}/download-all/summary`);
+      assert.deepStrictEqual([s.status, s.json.files, s.json.emptyFolders], [200, 0, 2], JSON.stringify(s.json));
+      assert.deepStrictEqual(await zipNames(`/api/storage/folders/${E}/download-all`), [`${R}/E1/Deep/`, `${R}/E2/`]);
+      await new Promise((res) => setTimeout(res, 100));
+      let m = metaOf(await lastAudit("folder.download_all"));
+      assert.deepStrictEqual([m.folder, m.files, m.empty_folders], [R, 0, 2]);
+      s = await request("GET", `/api/storage/download-selection/summary?folders=${E1},${E2}`);
+      assert.deepStrictEqual([s.status, s.json.files, s.json.emptyFolders], [200, 0, 2], JSON.stringify(s.json));
+      assert.deepStrictEqual(await zipNames(`/api/storage/download-selection?folders=${E1},${E2}`), ["E1/Deep/", "E2/"]);
+      await new Promise((res) => setTimeout(res, 100));
+      m = metaOf(await lastAudit("folder.download_selection"));
+      assert.deepStrictEqual([m.files, m.empty_folders], [0, 2]);
+      // One folder with nothing in it at all.
+      assert.deepStrictEqual(await zipNames(`/api/storage/folders/${empty}/download-all`), ["Empty/"]);
+    });
+
+    await test("mixed: download all keeps the empty sub-folder and the file, audited", async () => {
+      const s = await request("GET", `/api/storage/folders/${M}/download-all/summary`);
+      assert.deepStrictEqual([s.json.files, s.json.emptyFolders], [1, 1]);
+      assert.deepStrictEqual(await zipNames(`/api/storage/folders/${M}/download-all`), [`e2e-mixed-${SUFFIX}/Kosong/`, `e2e-mixed-${SUFFIX}/m.txt`]);
+      await new Promise((res) => setTimeout(res, 100));
+      const m = metaOf(await lastAudit("folder.download_all"));
+      assert.deepStrictEqual([m.files, m.empty_folders], [1, 1]);
+    });
+
+    await test("mixed: selection of empty folders + a folder with a file + a file", async () => {
+      const [a] = await query("SELECT id FROM storage_files WHERE folder_id = ? AND file_name = 'a.txt'", [root]);
+      const q = `folders=${E1},${E2},${M}&files=${a.id}`;
+      const s = await request("GET", `/api/storage/download-selection/summary?${q}`);
+      assert.deepStrictEqual([s.json.files, s.json.bytes, s.json.emptyFolders], [2, 6, 3], JSON.stringify(s.json));
+      assert.deepStrictEqual(await zipNames(`/api/storage/download-selection?${q}`), ["E1/Deep/", "E2/", "a.txt", `e2e-mixed-${SUFFIX}/Kosong/`, `e2e-mixed-${SUFFIX}/m.txt`]);
+      await new Promise((res) => setTimeout(res, 100));
+      const m = metaOf(await lastAudit("folder.download_selection"));
+      assert.deepStrictEqual([m.files, m.empty_folders], [2, 3]);
     });
 
     await test("move: same location, into itself / a sub-folder and name clashes are refused; success audited with both paths", async () => {
@@ -253,7 +300,7 @@ async function main() {
       assert.deepStrictEqual([s.json.files, s.json.skippedFolders], [3, 1]);
       const r = await request("GET", `/api/storage/folders/${root}/download-all`);
       const z = await JSZip.loadAsync(r.buf);
-      assert.ok(!Object.keys(z.files).some((n) => n.includes("Secret/d.txt")), "no file from the folder without download right");
+      assert.ok(!Object.keys(z.files).some((n) => n.includes("Secret")), "nothing from the folder without download right, not even as an empty folder");
       assert.strictEqual((await request("GET", `/api/storage/folders/${secret}/download-all`)).status, 403);
       // A selection is all-or-nothing: a selected folder / file without download right → 403.
       assert.strictEqual((await request("GET", `/api/storage/download-selection?folders=${secret}`)).status, 403);

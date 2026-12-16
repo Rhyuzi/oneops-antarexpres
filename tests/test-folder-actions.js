@@ -16,6 +16,7 @@ const XLSX = require("xlsx");
 const JSZip = require("jszip");
 const bulk = require("../server/folderBulk");
 const { createZip, crc32, safeEntryName } = require("../server/zipWriter");
+const { emptyFolders } = require("../server/zipPlan");
 
 let passed = 0;
 let failed = 0;
@@ -119,6 +120,35 @@ test("entry names cannot escape the archive (.., absolute paths, reserved charac
   assert.strictEqual(safeEntryName("../../etc/passwd"), "etc/passwd");
   assert.strictEqual(safeEntryName("/abs\\win\\file.txt"), "abs/win/file.txt");
   assert.strictEqual(safeEntryName('a:b*c?.pdf'), "a_b_c_.pdf");
+});
+
+section("Download all / selection: empty folders");
+const dirs = (...paths) => paths;
+test("only empty folders: the deepest ones are listed (parents follow from them)", () => {
+  assert.deepStrictEqual(emptyFolders(dirs("A", "A/B", "A/B/C", "A/D"), []), ["A/B/C", "A/D"]);
+  assert.deepStrictEqual(emptyFolders(dirs("A"), []), ["A"]);
+  assert.deepStrictEqual(emptyFolders([], []), []);
+});
+test("mixed: a folder with a file anywhere below it is not empty", () => {
+  assert.deepStrictEqual(emptyFolders(dirs("A", "A/B", "A/B/C", "E", "AB"), ["A/B/C/x.pdf", "root.txt"]), ["E", "AB"]);
+});
+test("same folder twice → once; same name as a selected file → numbered", () => {
+  assert.deepStrictEqual(emptyFolders(dirs("A", "a", "Data"), ["data"]), ["A", "Data (2)"]);
+});
+test("zip writer: empty folders are real directory entries and not counted as files", async () => {
+  const out = new PassThrough();
+  const chunks = [];
+  out.on("data", (c) => chunks.push(c));
+  const zip = createZip(out);
+  await zip.addFile("A/x.txt", Buffer.from("isi"));
+  await zip.addFolder("Kosong ü/Dalam");
+  await zip.addFolder("../B");
+  const info = await zip.finish();
+  out.end();
+  assert.deepStrictEqual([info.files, info.folders], [1, 2]);
+  const z = await JSZip.loadAsync(Buffer.concat(chunks), { checkCRC32: true, createFolders: false });
+  assert.deepStrictEqual(Object.keys(z.files).map((n) => [n, z.files[n].dir]), [["A/x.txt", false], ["Kosong ü/Dalam/", true], ["B/", true]]);
+  assert.strictEqual(await z.file("A/x.txt").async("string"), "isi");
 });
 
 (async () => {

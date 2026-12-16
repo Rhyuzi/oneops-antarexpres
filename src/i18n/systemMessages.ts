@@ -218,7 +218,6 @@ const EXACT: Record<string, MessageKey> = {
   'Select at least one file or folder': 'errors.server.nothingSelected',
   'Only .xlsx, .xls or .csv files are supported': 'errors.server.bulkOnlyExcel',
   'No folder names were found in the file': 'errors.server.bulkNoNames',
-  'This folder has no files to download': 'errors.server.folderEmptyZip',
   'Too many or too large files for one zip. Download sub-folders separately': 'errors.server.zipTooLarge',
   'The template has resi issues (double or invalid characters). Review them and confirm to continue': 'errors.server.resiIssuesConfirm',
   'The selected wilayah does not exist in Master Data': 'errors.server.wilayahNotInMaster',

@@ -363,6 +363,13 @@ const bulkMoveSubject = computed(() => {
   return names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} +${names.length - 3}`
 })
 
+/** "Download started" (a zip may hold folders only) + what it leaves out — the same for both downloads. */
+function notifyZipStarted(s: { files: number; emptyFolders: number; skippedFolders: number }, withFiles: string): void {
+  store.toast('success', s.files ? withFiles : t('storage.zipOnlyFolders', { count: formatNumber(s.emptyFolders) }), 6000)
+  if (s.files && s.emptyFolders) store.toast('info', t('storage.zipEmptyFolders', { count: formatNumber(s.emptyFolders) }), 6000)
+  if (s.skippedFolders) store.toast('info', t('storage.downloadAllSkipped', { count: formatNumber(s.skippedFolders) }), 6000)
+}
+
 const bulkDownloadAction = useAsyncAction(async (): Promise<void> => {
   if (selectedFiles.value.length === 1 && !selectedFolders.value.length) return download(selectedFiles.value[0])
   const folderIds = selectedFolders.value.map((f) => f.id)
@@ -370,7 +377,6 @@ const bulkDownloadAction = useAsyncAction(async (): Promise<void> => {
   const name = currentFolderName.value || t('storage.title')
   try {
     const s = await getSelectionDownloadSummary(folderIds, fileIds, name)
-    if (!s.files) return void store.toast('info', t('storage.selNothingToDownload'))
     if (s.tooLarge) return void store.toast('error', t('storage.downloadAllTooLarge', { count: formatNumber(s.files), size: formatBytes(s.bytes) }), 8000)
     const a = document.createElement('a')
     a.href = selectionDownloadUrl(folderIds, fileIds, name)
@@ -378,7 +384,7 @@ const bulkDownloadAction = useAsyncAction(async (): Promise<void> => {
     document.body.appendChild(a)
     a.click()
     a.remove()
-    store.toast('success', t('storage.selDownloadStarted', { count: formatNumber(s.files), size: formatBytes(s.bytes) }), 6000)
+    notifyZipStarted(s, t('storage.selDownloadStarted', { count: formatNumber(s.files), size: formatBytes(s.bytes) }))
   } catch (err) {
     store.toast('error', apiErrorMessage(err, 'storage.downloadAllFailed'))
   }
@@ -444,12 +450,11 @@ const bulkMoveAction = useAsyncAction(async (target: number | null): Promise<voi
 const showBulkFolders = ref(false)
 const zipOps = useKeyedActions()
 
-/** Summary first (empty / too large → message), then the browser downloads the zip. */
+/** Summary first (too large → message), then the browser downloads the zip. */
 async function downloadAll(folderId: number): Promise<void> {
   closeAllMenus()
   try {
     const s = await getDownloadAllSummary(folderId)
-    if (!s.files) return void store.toast('info', t('storage.downloadAllEmpty', { name: s.folder }))
     if (s.tooLarge) {
       return void store.toast('error', t('storage.downloadAllTooLarge', { count: formatNumber(s.files), size: formatBytes(s.bytes) }), 8000)
     }
@@ -459,8 +464,7 @@ async function downloadAll(folderId: number): Promise<void> {
     document.body.appendChild(a)
     a.click()
     a.remove()
-    store.toast('success', t('storage.downloadAllStarted', { name: s.folder, count: formatNumber(s.files), size: formatBytes(s.bytes) }), 6000)
-    if (s.skippedFolders) store.toast('info', t('storage.downloadAllSkipped', { count: formatNumber(s.skippedFolders) }), 6000)
+    notifyZipStarted(s, t('storage.downloadAllStarted', { name: s.folder, count: formatNumber(s.files), size: formatBytes(s.bytes) }))
   } catch (err) {
     store.toast('error', apiErrorMessage(err, 'storage.downloadAllFailed'))
   }

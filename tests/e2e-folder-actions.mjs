@@ -1,6 +1,6 @@
 /**
  * Browser E2E: Data Warrior folder actions — "Folders from Excel" (bulk create
- * with duplicate notification) and "Download all" (empty folder message).
+ * with duplicate notification) and "Download all" / "Download selected" with empty folders.
  * Headless Chrome via DevTools Protocol, no dependencies — Node >= 22.
  *
  *   npm run build && EMAIL_TRANSPORT=mock PORT=3011 node server/index.js
@@ -11,12 +11,13 @@
  */
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const require = createRequire(import.meta.url)
 const XLSX = require('xlsx')
+const JSZip = require('jszip')
 
 const BASE = process.env.BASE_URL || 'http://localhost:3001'
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
@@ -94,10 +95,46 @@ async function main() {
     assert(garuts === 1, `"Garut" listed ${garuts} times`)
   })
 
-  await test('Download all on a folder without files → clear message, no download', async () => {
+  // Real downloads: the browser saves the zips here.
+  const dl = join(work, 'downloads')
+  await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl })
+  const savedZip = async (prefix) => {
+    for (let i = 0; i < 100; i++) {
+      const f = existsSync(dl) && readdirSync(dl).find((n) => n.startsWith(prefix) && n.endsWith('.zip'))
+      if (f) { const p = join(dl, f); const z = await JSZip.loadAsync(readFileSync(p), { createFolders: false }); rmSync(p); return Object.keys(z.files).sort().join() }
+      await sleep(100)
+    }
+    throw new Error('zip not saved')
+  }
+
+  await test('Download all with only empty folders → zip with the folders', async () => {
     await waitFor(`!!document.querySelector('[data-testid="download-all-current"]')`, 'download all button')
     await ev(`document.querySelector('[data-testid="download-all-current"]').click()`)
-    await waitFor(`document.body.innerText.includes(${JSON.stringify(`Folder "${ROOT_NAME}" has no files to download.`)})`, 'empty message')
+    await waitFor(`document.body.innerText.includes('3 empty folder(s) only, no files.')`, 'message')
+    const names = await savedZip(ROOT_NAME)
+    assert(names === ['Garut', 'Subang', 'Tasik'].map((n) => `${ROOT_NAME}/${n}/`).join(), `zip: ${names}`)
+  })
+
+  await test('Download selected with only empty folders → zip with the folders', async () => {
+    await ev(`document.querySelector('[data-testid="select-mode"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="item-checkbox"]')`, 'checkboxes')
+    for (const n of ['Garut', 'Subang']) await ev(`[...document.querySelectorAll('main p')].find((p) => p.innerText.trim() === '${n}').closest('.group').querySelector('[data-testid="item-checkbox"]').click()`)
+    await waitFor(`document.body.innerText.includes('2 selected')`, 'two selected')
+    await ev(`document.querySelector('[data-testid="bulk-download"]').click()`)
+    await waitFor(`document.body.innerText.includes('2 empty folder(s) only, no files.')`, 'message')
+    const names = await savedZip(ROOT_NAME)
+    assert(names === 'Garut/,Subang/', `zip: ${names}`)
+    await shot('empty-selection')
+  })
+
+  await test('Download selected with a mix → download starts, empty folders mentioned', async () => {
+    await ev(`(() => { window.__clicks = 0; const c = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) window.__clicks++; else c.call(this) } })()`)
+    // No upload here (R2): the summary of a mixed selection is simulated.
+    await ev(`(() => { const o = XMLHttpRequest.prototype.open; XMLHttpRequest.prototype.open = function (m, u, ...r) { if (String(u).includes('download-selection/summary')) u = 'data:application/json,' + encodeURIComponent(JSON.stringify({ ok: true, files: 1, bytes: 3, skippedFolders: 0, emptyFolders: 2, tooLarge: false, filename: 'x.zip' })); return o.call(this, m, u, ...r) } })()`)
+    await ev(`document.querySelector('[data-testid="bulk-download"]').click()`)
+    await waitFor(`document.body.innerText.includes('2 empty folder(s) included in the zip.')`, 'empty folder note')
+    assert((await ev('window.__clicks')) === 1, 'one download started')
+    await shot('mixed-selection')
   })
 
   await test('Indonesian UI: buttons, dialog and results translated', async () => {

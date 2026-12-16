@@ -25,6 +25,7 @@ const {
 } = require("../permissions");
 const { logAudit, ACTIONS } = require("../audit");
 const { createZip } = require("../zipWriter");
+const { emptyFolders } = require("../zipPlan");
 const bulk = require("../folderBulk");
 const storageDelete = require("../storageDelete");
 const folderTree = require("../folderTreeUpload");
@@ -430,7 +431,8 @@ async function collectFolderFiles(user, rootId) {
     return { id: Number(f.id), name, objectKey: f.object_key, size: Number(f.file_size) || 0, date: f.updated_at ? new Date(f.updated_at) : new Date() };
   });
   const bytes = entries.reduce((s, e) => s + e.size, 0);
-  return { root, entries, bytes, folders: ids.length, skippedFolders };
+  const dirs = [...allowed.values()];
+  return { root, entries, bytes, dirs, emptyDirs: emptyFolders(dirs, entries.map((e) => e.name)), folders: ids.length, skippedFolders };
 }
 
 function zipName(folderName, now = new Date()) {
@@ -441,7 +443,8 @@ function zipName(folderName, now = new Date()) {
 }
 
 function tooBig(c) {
-  return c.entries.length > MAX_ZIP_FILES || c.bytes > MAX_ZIP_BYTES;
+  // A classic zip holds at most 65,535 entries, folders included.
+  return c.entries.length > MAX_ZIP_FILES || c.bytes > MAX_ZIP_BYTES || c.entries.length + c.emptyDirs.length > 65535;
 }
 
 // GET /api/storage/folders/:id/download-all/summary — what the zip will contain
@@ -455,6 +458,7 @@ router.get("/folders/:id/download-all/summary", async (req, res) => {
       bytes: c.bytes,
       folders: c.folders,
       skippedFolders: c.skippedFolders,
+      emptyFolders: c.emptyDirs.length,
       tooLarge: tooBig(c),
       limits: { files: MAX_ZIP_FILES, bytes: MAX_ZIP_BYTES },
       filename: zipName(c.root.name),
@@ -465,16 +469,18 @@ router.get("/folders/:id/download-all/summary", async (req, res) => {
 });
 
 /**
- * Streams entries as a zip. Validation (empty / too large / storage down)
+ * Streams entries as a zip, then the empty folders as directory entries so the
+ * extracted tree matches what was selected (a zip may hold folders only).
+ * Validation (too large / storage down)
  * happens before any header is sent, so those stay clean JSON errors; a
  * failure mid-stream aborts the connection (the browser reports a failed
  * download instead of saving a broken zip). Returns { files } or null.
  */
-async function sendZip(res, entries, filename) {
+async function sendZip(res, entries, emptyDirs, filename) {
   // Fetch the first object before sending headers: storage errors stay a clean 503.
   let first;
   try {
-    first = await r2.getObjectStream(entries[0].objectKey);
+    if (entries.length) first = await r2.getObjectStream(entries[0].objectKey);
   } catch (err) {
     res.status(503).json({ ok: false, message: "File storage is not available." });
     return null;
@@ -489,6 +495,7 @@ async function sendZip(res, entries, filename) {
       const body = i === 0 ? first : await r2.getObjectStream(e.objectKey);
       await zip.addFile(e.name, body, { date: e.date });
     }
+    for (const dir of emptyDirs) await zip.addFolder(dir);
     const out = await zip.finish();
     res.end();
     return out;
@@ -503,13 +510,10 @@ async function sendZip(res, entries, filename) {
 router.get("/folders/:id/download-all", async (req, res) => {
   try {
     const c = await collectFolderFiles(req.user, Number(req.params.id));
-    if (!c.entries.length) {
-      return res.status(404).json({ ok: false, code: "FOLDER_EMPTY", message: "This folder has no files to download." });
-    }
     if (tooBig(c)) {
       return res.status(413).json({ ok: false, code: "ZIP_TOO_LARGE", message: "Too many or too large files for one zip. Download sub-folders separately." });
     }
-    const out = await sendZip(res, c.entries, zipName(c.root.name));
+    const out = await sendZip(res, c.entries, c.emptyDirs, zipName(c.root.name));
     if (!out) return;
     await logAudit({
       req,
@@ -517,7 +521,7 @@ router.get("/folders/:id/download-all", async (req, res) => {
       action: ACTIONS.FOLDER_DOWNLOAD_ALL,
       entityType: "folder",
       entityId: Number(req.params.id),
-      metadata: { folder: c.root.name, files: out.files, bytes: c.bytes, sub_folders: c.folders - 1, skipped_folders: c.skippedFolders },
+      metadata: { folder: c.root.name, files: out.files, bytes: c.bytes, sub_folders: c.folders - 1, skipped_folders: c.skippedFolders, empty_folders: out.folders },
       ip: clientIp(req),
     });
   } catch (err) {
@@ -541,11 +545,13 @@ function idList(v) {
  */
 async function collectSelection(user, folderIds, fileIds) {
   const entries = [];
+  const dirs = [];
   let bytes = 0;
   let skippedFolders = 0;
   for (const id of folderIds) {
     const c = await collectFolderFiles(user, id); // 403 / 404 when not allowed
     entries.push(...c.entries);
+    dirs.push(...c.dirs);
     bytes += c.bytes;
     skippedFolders += c.skippedFolders;
   }
@@ -580,7 +586,7 @@ async function collectSelection(user, folderIds, fileIds) {
     }
     used.add(e.name.toLowerCase());
   }
-  return { entries, bytes, skippedFolders };
+  return { entries, bytes, emptyDirs: emptyFolders(dirs, entries.map((e) => e.name)), skippedFolders };
 }
 
 function selectionParams(req) {
@@ -601,6 +607,7 @@ router.get("/download-selection/summary", async (req, res) => {
       files: c.entries.length,
       bytes: c.bytes,
       skippedFolders: c.skippedFolders,
+      emptyFolders: c.emptyDirs.length,
       tooLarge: tooBig(c),
       filename: zipName(p.name),
     });
@@ -615,18 +622,17 @@ router.get("/download-selection", async (req, res) => {
     const p = selectionParams(req);
     if (!p.folders.length && !p.files.length) return res.status(400).json({ ok: false, code: "NOTHING_SELECTED", message: "Select at least one file or folder." });
     const c = await collectSelection(req.user, p.folders, p.files);
-    if (!c.entries.length) return res.status(404).json({ ok: false, code: "FOLDER_EMPTY", message: "This folder has no files to download." });
     if (tooBig(c)) {
       return res.status(413).json({ ok: false, code: "ZIP_TOO_LARGE", message: "Too many or too large files for one zip. Download sub-folders separately." });
     }
-    const out = await sendZip(res, c.entries, zipName(p.name));
+    const out = await sendZip(res, c.entries, c.emptyDirs, zipName(p.name));
     if (!out) return;
     await logAudit({
       req,
       userId: req.user.id,
       action: ACTIONS.FOLDER_DOWNLOAD_SELECTION,
       entityType: "folder",
-      metadata: { folders: p.folders.length, selected_files: p.files.length, files: out.files, bytes: c.bytes, name: p.name },
+      metadata: { folders: p.folders.length, selected_files: p.files.length, files: out.files, bytes: c.bytes, skipped_folders: c.skippedFolders, empty_folders: out.folders, name: p.name },
       ip: clientIp(req),
     });
   } catch (err) {

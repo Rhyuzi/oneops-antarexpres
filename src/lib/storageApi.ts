@@ -419,6 +419,8 @@ export interface DownloadAllSummary {
   bytes: number
   folders: number
   skippedFolders: number
+  /** Folders without any file (sub-folders included): empty folders in the zip. */
+  emptyFolders: number
   tooLarge: boolean
   filename: string
 }
@@ -445,7 +447,7 @@ export async function bulkCreateFolders(parentId: number | null, file: { name: s
 
 // --- Multi-selection download (folders + files of one view) -------------------------------
 
-export interface SelectionDownloadSummary { files: number; bytes: number; skippedFolders: number; tooLarge: boolean; filename: string }
+export interface SelectionDownloadSummary { files: number; bytes: number; skippedFolders: number; emptyFolders: number; tooLarge: boolean; filename: string }
 function selectionQuery(folderIds: number[], fileIds: number[], name: string): string {
   const q = new URLSearchParams()
   if (folderIds.length) q.set('folders', folderIds.join(','))

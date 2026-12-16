@@ -105,6 +105,22 @@ function createZip(out) {
       offset += header.length + fileName.length + data.length;
       return data.length;
     },
+    /** Adds an empty folder (a directory entry: name with a trailing "/"). */
+    async addFolder(name, { date = new Date() } = {}) {
+      const fileName = Buffer.from(`${safeEntryName(name)}/`, "utf8");
+      const [time, dosDate] = dosDateTime(date);
+      const header = Buffer.alloc(30); // crc and sizes stay 0
+      header.writeUInt32LE(0x04034b50, 0);
+      header.writeUInt16LE(20, 4);
+      header.writeUInt16LE(0x0800, 6);
+      header.writeUInt16LE(time, 10);
+      header.writeUInt16LE(dosDate, 12);
+      header.writeUInt16LE(fileName.length, 26);
+      await writeTo(out, header);
+      await writeTo(out, fileName);
+      entries.push({ fileName, crc: 0, size: 0, time, dosDate, offset, dir: true });
+      offset += header.length + fileName.length;
+    },
     /** Central directory + end record. */
     async finish() {
       const start = offset;
@@ -126,7 +142,7 @@ function createZip(out) {
         h.writeUInt16LE(0, 32); // comment
         h.writeUInt16LE(0, 34); // disk
         h.writeUInt16LE(0, 36); // internal attrs
-        h.writeUInt32LE(0, 38); // external attrs
+        h.writeUInt32LE(e.dir ? 0x10 : 0, 38); // external attrs (0x10 = directory)
         h.writeUInt32LE(e.offset, 42);
         await writeTo(out, h);
         await writeTo(out, e.fileName);
@@ -142,7 +158,8 @@ function createZip(out) {
       end.writeUInt32LE(start, 16);
       end.writeUInt16LE(0, 20);
       await writeTo(out, end);
-      return { files: entries.length, bytes: offset };
+      const folders = entries.filter((e) => e.dir).length;
+      return { files: entries.length - folders, folders, bytes: offset };
     },
   };
 }
