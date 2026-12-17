@@ -1,5 +1,6 @@
 /**
  * Browser E2E: Data Warrior delete approval.
+ *   Header "Delete Permission" and the deep sidebar tree are covered here too.
  *   Super Admin sets "approval required" on two folders (⋮ → Delete approval),
  *   finance (non-Super Admin) deletes them → requests are queued (notice in the
  *   confirm dialog, info toast, folders stay, no ACC buttons for finance),
@@ -107,10 +108,67 @@ async function main() {
     await shot('rule')
   })
 
+  const ruleBtn = `document.querySelector('[data-testid="delete-permission-btn"]')`
+  const ruleName = `document.querySelector('[data-testid="delete-rule-dialog"] p')?.innerText.trim()`
+  const closeRule = async () => { await ev(`[...document.querySelectorAll('[data-testid="delete-rule-dialog"] button')].find((b) => b.innerText.trim() === 'Cancel').click()`); await waitFor(`!document.querySelector('[data-testid="delete-rule-dialog"]')`, 'dialog closed') }
+  await test('header Delete Permission: next to the notifications button; open folder, clicked folder, several selected, Root', async () => {
+    assert((await ev(`${ruleBtn}.previousElementSibling.innerText`)).includes('Delete Request Notifications'), 'next to Delete Request Notifications')
+    await openRoot()
+    await ev(`${ruleBtn}.click()`)
+    await waitFor(`${ruleName} === ${JSON.stringify(ROOT_NAME)}`, 'open folder')
+    await closeRule()
+    await ev(`${item('Keep')}.click()`)
+    await ev(`${ruleBtn}.click()`)
+    await waitFor(`${ruleName} === 'Keep'`, 'clicked folder')
+    assert(await ev(`document.querySelector('[data-testid="delete-rule-required"]').checked`), 'current rule shown')
+    // Saved from here: rule removed, then set again for the next tests.
+    for (const [opt, badge] of [['none', false], ['required', true]]) {
+      if (opt === 'required') await ev(`${ruleBtn}.click()`)
+      await waitFor(`!!document.querySelector('[data-testid="delete-rule-${opt}"]')`, 'dialog')
+      await ev(`document.querySelector('[data-testid="delete-rule-${opt}"]').click()`)
+      await waitFor(`!document.querySelector('[data-testid="delete-rule-save"]').disabled`, 'save enabled')
+      await ev(`document.querySelector('[data-testid="delete-rule-save"]').click()`)
+      await waitFor(`!document.querySelector('[data-testid="delete-rule-dialog"]') && !!${item('Keep')}?.querySelector('[data-testid="protected-badge"]') === ${badge}`, `rule ${opt}`)
+    }
+    await ev(`document.querySelector('[data-testid="select-mode"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="select-all"]')`, 'selection mode')
+    await ev(`document.querySelector('[data-testid="select-all"]').click()`)
+    await sleep(100)
+    await ev(`${ruleBtn}.click()`)
+    await waitFor(bodyHas('Select only one folder or file'), 'several selected → warning')
+    await go('/ops/data-warrior', `!!${item(ROOT_NAME)}`, 'root')
+    await ev(`${ruleBtn}.click()`)
+    await waitFor(bodyHas('Select or open a folder first'), 'Root → warning')
+    assert(!(await ev(`!!document.querySelector('[data-testid="delete-rule-dialog"]')`)), 'no dialog without a target')
+  })
+
+  await test('sidebar tree: 7 levels deep — names readable, icons inside the panel, aligned per level', async () => {
+    const ids = await ev(`(async () => { let parentId = ${rootId}; const ids = []; for (const n of ['TES', 'tes', 'tes2', 'tessadasddas', 'tessad', 'Dokumen Sekolah Dasar Negeri 4 Rawa']) { const r = await (await fetch('/api/storage/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n, parentId }) })).json(); parentId = r.folder.id; ids.push(parentId) } return ids })()`)
+    await go('/ops/data-warrior', `!!${item(ROOT_NAME)}`, 'root')
+    const row = (n) => `[...document.querySelectorAll('aside [data-testid="tree-row"]')].find((r) => r.innerText.trim() === ${JSON.stringify(n)})`
+    for (const n of [ROOT_NAME, 'TES', 'tes', 'tes2', 'tessadasddas', 'tessad']) {
+      await waitFor(`!!${row(n)}?.querySelector('[aria-expanded]')`, `row ${n}`)
+      await ev(`${row(n)}.querySelector('[aria-expanded="false"]')?.click()`)
+    }
+    await waitFor(`!!${row('Dokumen Sekolah Dasar Negeri 4 Rawa')}`, 'deepest row')
+    const g = await ev(`(() => { const panel = ${row('TES')}.closest('.card'); const p = panel.getBoundingClientRect(); return { scroll: panel.scrollWidth - panel.clientWidth, rows: [...panel.querySelectorAll('[data-testid="tree-row"]')].map((r) => { const s = r.querySelector('span.truncate'); const i = r.querySelector('svg.text-amber-500').getBoundingClientRect(); const b = s.getBoundingClientRect(); return { n: s.innerText, d: Number(r.dataset.depth), x: Math.round(i.left - p.left), w: b.width, cut: s.scrollWidth > s.clientWidth, mid: Math.abs((i.top + i.bottom) / 2 - (b.top + b.bottom) / 2), in: i.right < p.right } }) } })()`)
+    await ev(`${row('Dokumen Sekolah Dasar Negeri 4 Rawa')}.scrollIntoView({ block: 'center' })`)
+    await shot('deep-tree')
+    assert(g.scroll === 0, `no sideways scroll (${g.scroll})`)
+    for (const r of g.rows) assert(r.w >= 96 && r.in && r.mid < 2, JSON.stringify(r))
+    assert(!g.rows.filter((r) => ['TES', 'tes', 'tes2', 'tessadasddas', 'tessad'].includes(r.n)).some((r) => r.cut), 'short names not cut')
+    const xs = {}
+    for (const r of g.rows) { xs[r.d] = xs[r.d] ?? r.x; assert(xs[r.d] === r.x, `icons of level ${r.d} aligned`) }
+    assert((await ev(`${row('Dokumen Sekolah Dasar Negeri 4 Rawa')}.querySelector('[title]').title`)) === 'Dokumen Sekolah Dasar Negeri 4 Rawa', 'full name in the tooltip')
+    await api('DELETE', `/api/storage/folders/${ids[0]}`)
+    await openRoot()
+  })
+
   await test('finance (non-Super Admin): delete → notice + "needs approval" toast; folders stay; list shows pending, no ACC buttons', async () => {
     await login('finance', 'admin123')
     await openRoot()
     assert(!(await ev(`!!document.querySelector('[data-testid="menu-delete-rule"]')`)), 'no rule setting for finance')
+    assert(!(await ev(`!!${ruleBtn}`)), 'no header Delete Permission for finance')
     await requestDelete('Protected')
     await requestDelete('Keep')
     await sleep(300)

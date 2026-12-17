@@ -196,5 +196,16 @@ test("Esc clears the selection but keeps the focus", () => {
   assert.deepStrictEqual(state(s), { selected: [], anchor: null, active: 3, all: "none" });
 });
 
+section("Header action target (Delete Permission)");
+test("mode off: the clicked item; nothing clicked → null", () => {
+  assert.strictEqual(S.actionTarget(E, KEYS, false), null);
+  assert.strictEqual(S.actionTarget(S.focusItem(E, KEYS, 1), KEYS, false), "folder:2");
+});
+test("mode on: the one selected item; none → null; several → 'many'", () => {
+  assert.strictEqual(S.actionTarget(S.focusItem(E, KEYS, 1), KEYS, true), null);
+  assert.strictEqual(S.actionTarget(click(E, 2), KEYS, true), "file:10");
+  assert.strictEqual(S.actionTarget(click(click(E, 2), 0, { ctrl: true }), KEYS, true), "many");
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

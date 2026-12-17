@@ -91,7 +91,7 @@ Audit rows `folder.move` / `file.move` keep `from_path` / `to_path` (`Root / 202
 
 Notifications render as a social feed (`NotificationFeed.vue`, helpers in `src/lib/notificationFeed.ts`): avatar initials and a coloured action icon (request = amber, ACC = green, rejected = red), actor and target in bold, unread items highlighted with a dot, relative time, and the note of a rejection. Clicking an unread item marks it read; *Mark all as read* marks every item; nothing is marked read automatically. Request cards (`DeleteRequestCard.vue`) put the status badge on the right of the title row (`justify-between`), with ACC / Reject right-aligned below.
 
-UI: the **Delete requests** button in the Data Warrior header shows a badge: the pending count for Super Admin, unread notifications for everyone else. It opens a panel with Pending / Approved / Rejected / All filters and counts, the viewer's notifications, and ACC / Reject buttons with confirmation (Reject takes an optional reason) for Super Admin only. The delete confirm dialog warns non-Super Admins when the item is protected.
+UI: the **Delete Permission** button in the Data Warrior header (Super Admin only) opens the rule dialog for the one selected item, else the clicked item, else the open folder; the same dialog is in each item's ⋮ menu. The **Delete Request Notifications** button next to it shows a badge: the pending count for Super Admin, unread notifications for everyone else. It opens a panel with Pending / Approved / Rejected / All filters and counts, the viewer's notifications, and ACC / Reject buttons with confirmation (Reject takes an optional reason) for Super Admin only. The delete confirm dialog warns non-Super Admins when the item is protected.
 
 ## Storage — Files
 

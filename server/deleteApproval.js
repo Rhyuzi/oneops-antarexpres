@@ -271,7 +271,7 @@ async function createRequest({ user, kind, target }) {
       `${payload.actor} asked to delete the ${kind} "${name}".`,
       `Location: ${path}`,
       kind === "folder" ? `Affected: ${folderCount} folder(s), ${files.length} file(s).` : null,
-      "Open Data Warrior → Delete requests to approve (ACC) or reject it.",
+      "Open Data Warrior → Delete Request Notifications to approve (ACC) or reject it.",
     ].filter(Boolean),
   }));
   return { request, created: true, notified };

@@ -109,6 +109,7 @@ test("untranslated (identical) values are only product names / technical terms",
   // Values allowed to be identical in both languages.
   const ALLOWED = new Set([
     "OneOps", "AntarXpress", "OneOps — AntarXpress", "Data Warrior", "—", "Status", "Email",
+    "Delete Permission", // button name asked for by the business, same in both languages
     "Bearer Token", "X-Permission-Token", "User ID", "AWB", "Total AWB", "Super Admin", "Root",
     "{name}: {status}.", '"{name}": {error}', "User agent", ", ", "Folder", "{count} folder",
     // Loader business terms used as-is in Indonesian operations

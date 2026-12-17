@@ -203,3 +203,12 @@ export function toggleNode(expanded: ReadonlySet<NodeKey>, key: NodeKey): Set<No
   else next.add(key)
   return next
 }
+
+/**
+ * Left indent (px) of a sidebar tree row: 12 px per level, 6 px per level after
+ * the fifth, so deep folders keep most of the width for their name.
+ */
+export function treeIndent(depth: number): number {
+  const d = Math.max(0, depth)
+  return Math.min(d, 5) * 12 + Math.max(0, d - 5) * 6
+}

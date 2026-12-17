@@ -7,6 +7,8 @@
  *     action icon, bold actor + target, unread highlight + dot, mark all as read)
  *   - DeleteRequestCard.vue: status badge on the RIGHT of the title row
  *     (justify-between), actions only for Super Admin on pending requests
+ *   - FolderTree.vue: deep sub-folders (indent per row, full name in the tooltip)
+ *   - header label "Notifikasi Permintaan Hapus"
  * The real .vue files are compiled with @vue/compiler-sfc, bundled with esbuild
  * and rendered with @vue/server-renderer.
  *
@@ -38,7 +40,10 @@ async function load() {
         export { default as NotificationFeed } from './src/components/storage/NotificationFeed.vue'
         export { default as DeleteRequestCard } from './src/components/storage/DeleteRequestCard.vue'
         export * as feed from './src/lib/notificationFeed'
-        export { setLocale } from './src/i18n'
+        export { default as FolderTree } from './src/components/storage/FolderTree.vue'
+        export { storageStore } from './src/stores/storage'
+        export { treeIndent } from './src/lib/folderTree'
+        export { setLocale, t } from './src/i18n'
       `,
       resolveDir: ROOT,
       loader: "ts",
@@ -178,6 +183,31 @@ const REQUEST = {
     const approvedId = await render(M.DeleteRequestCard, { request: { ...REQUEST, status: "approved" }, canDecide: false });
     assert.ok(/data-testid="dr-status"[^>]*>Disetujui</.test(approvedId));
     M.setLocale("en");
+  });
+
+  console.log("Header labels");
+  await test("Notifikasi Permintaan Hapus + Delete Permission (id / en)", () => {
+    M.setLocale("id");
+    assert.deepStrictEqual([M.t("storage.deleteRequests"), M.t("storage.deletePermission")], ["Notifikasi Permintaan Hapus", "Delete Permission"]);
+    M.setLocale("en");
+    assert.deepStrictEqual([M.t("storage.deleteRequests"), M.t("storage.deletePermission")], ["Delete Request Notifications", "Delete Permission"]);
+  });
+
+  console.log("FolderTree: deep sub-folders");
+  await test("indent grows 12 px per level, then 6 px", () => {
+    assert.deepStrictEqual([0, 1, 2, 5, 6, 10].map(M.treeIndent), [0, 12, 24, 60, 66, 90]);
+  });
+  await test("8 levels: one row each, indent not accumulated, icons never shrink, full name as tooltip", async () => {
+    const folders = Array.from({ length: 8 }, (_, i) => ({ id: i + 1, parent_id: i || null, name: `Folder dengan nama panjang level ${i}` }));
+    M.storageStore.state.folders = folders;
+    M.storageStore.state.expanded = new Set(folders.map((f) => f.id));
+    const html = await render(M.FolderTree, { folders: folders.slice(0, 1) });
+    const rows = [...html.matchAll(/data-testid="tree-row" data-depth="(\d+)" style="padding-left:(\d+)px;/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    assert.deepStrictEqual(rows, folders.map((_, i) => [i, M.treeIndent(i)]));
+    assert.strictEqual((html.match(/padding-left/g) || []).length, 8, "nested lists have no padding of their own");
+    for (const f of folders) assert.ok(html.includes(`title="${f.name}"`), f.name);
+    assert.strictEqual((html.match(/class="min-w-0 flex-1 truncate"/g) || []).length, 8);
+    assert.strictEqual((html.match(/aria-expanded="true"/g) || []).length, 7, "chevron on every folder with children");
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -42,6 +42,7 @@ import DropReferensiDialog from '../components/storage/DropReferensiDialog.vue'
 import DropReferensiSettingsDialog from '../components/storage/DropReferensiSettingsDialog.vue'
 import type { MoveContext } from '../lib/folderTree'
 import {
+  actionTarget,
   clearSelection,
   clickItem,
   emptySelection,
@@ -151,6 +152,16 @@ function openFolderRule(f: StorageFolder): void {
 function openFileRule(f: StorageFile): void {
   closeAllMenus()
   ruleTarget.value = { kind: 'file', id: f.id, name: f.file_name, value: f.delete_approval ?? null, inherited: Boolean(store.state.folders.find((x) => x.id === f.folder_id)?.delete_approval_effective) }
+}
+/** Header "Delete Permission": the selected / clicked item, else the open folder (no right-click needed). */
+function openDeletePermission(): void {
+  const target = actionTarget(selection.value, itemKeys.value, selectMode.value)
+  if (target === 'many') return void store.toast('warning', t('storage.deletePermissionOne'), 6000)
+  const file = store.state.files.find((f) => fileKey(f.id) === target)
+  if (file) return openFileRule(file)
+  const folder = store.state.folders.find((f) => (target ? folderKey(f.id) === target : f.id === store.state.currentFolderId))
+  if (folder) return openFolderRule(folder)
+  store.toast('warning', t('storage.deletePermissionPick'), 6000)
 }
 function onRuleSaved(): void {
   store.toast('success', t('storage.deleteRuleSaved'))
@@ -727,6 +738,9 @@ function folderMenuId(f: StorageFolder): string {
             data-testid="delete-requests-badge"
           >{{ formatNumber(approvalBadge) }}</span>
         </button>
+        <button v-if="auth.isSuperAdmin" class="btn btn-secondary" data-testid="delete-permission-btn" :title="t('storage.deletePermissionHint')" @click="openDeletePermission">
+          <ShieldAlert :size="16" /> {{ t('storage.deletePermission') }}
+        </button>
         <button v-if="auth.isSuperAdmin" class="btn btn-secondary" data-testid="referensi-settings-btn" @click="referensiSettingsOpen = true">
           <Hash :size="16" /> {{ t('storage.referensiSettingsButton') }}
         </button>
@@ -769,7 +783,7 @@ function folderMenuId(f: StorageFolder): string {
     <div class="flex flex-1 gap-4">
       <!-- Sidebar tree (desktop) -->
       <aside
-        class="hidden w-64 shrink-0 lg:block"
+        class="hidden w-72 shrink-0 lg:block"
       >
         <div class="card sticky top-[4.5rem] max-h-[calc(100vh-7rem)] overflow-auto p-3">
           <p class="mb-2 px-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">

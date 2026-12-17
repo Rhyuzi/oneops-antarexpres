@@ -171,3 +171,14 @@ export function pickItem(s: SelectionState, keys: readonly string[], index: numb
   const selected = new Set([...s.selected, keys[index]])
   return { selected, anchor: index, active: index, base: selected }
 }
+
+/**
+ * Item a header action applies to: in selection mode the one selected item,
+ * otherwise the clicked (highlighted) one. null = none, 'many' = more than one
+ * selected, so the action must not guess.
+ */
+export function actionTarget(s: SelectionState, keys: readonly string[], selectMode: boolean): string | 'many' | null {
+  if (!selectMode) return s.active === null ? null : keys[s.active] ?? null
+  const selected = selectedInOrder(s, keys)
+  return selected.length > 1 ? 'many' : selected[0] ?? null
+}
