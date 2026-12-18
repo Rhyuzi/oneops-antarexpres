@@ -121,9 +121,9 @@ async function main() {
   const leaderHub2 = { id: leader2Id, username: `zzkor2${stamp}`, full_name: "Leader Hub 2", roles: ["leader_hub"], permissions: new Set(SCAN_PERMS) };
 
   // Resi this test marks as processed: only rows that did not exist before are removed at the end.
-  const R1 = "TS2000000001";
-  const R2 = "TS2000000002";
-  const R3 = "TS2000000003";
+  const R1 = "992000000001";
+  const R2 = "992000000002";
+  const R3 = "992000000003";
   const sample = SAMPLE ? scan.templateRowsFromBuffer(fs.readFileSync(path.join(TMP, SAMPLE))) : [];
   const touched = [R1, R2, R3, ...sample.map((r) => r.resi)];
   const preexisting = new Set((await query(`SELECT resi FROM loader_processed_resi WHERE resi IN (${touched.map(() => "?").join(",")})`, touched)).map((r) => r.resi));
@@ -187,10 +187,24 @@ async function main() {
         [batchId, R1]
       );
       assert.ok(row.scanned_at, "scan time stored");
+      const shownAt = Date.parse(r.json.results[2].firstScannedAt);
+      assert.ok(Math.abs(shownAt - Date.now()) < 120000, `scan time is now, not shifted by the time zone: ${r.json.results[2].firstScannedAt}`);
       assert.deepStrictEqual([row.scanned_by, row.scan_count, row.wilayah_id, row.kota_id], [admin.id, 2, tasik.wilayahId, tasik.kotaId]);
       const a = await lastAudit("loader.scan_recorded");
       assert.deepStrictEqual([a.details.ok, a.details.duplicate, a.details.invalid, a.details.cabang], [2, 1, 1, "ZZ Cabang A"]);
       assert.strictEqual(Number(a.row.entity_id), batchId);
+    });
+
+    await test("API: a resi must be exactly 12 digits — shorter, longer, letters, symbols are 'invalid' and never stored", async () => {
+      const bad = ["99200000000", "9920000000099", "99200000000A", "9920-0000009", "JP9920000000"];
+      const r = await request("POST", "/api/loader-scan/scan", { ...ctx, resi: [...bad, " 992000000005 "] });
+      assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+      assert.deepStrictEqual(r.json.results.map((x) => x.status), [...bad.map(() => "invalid"), "ok"]);
+      assert.strictEqual(r.json.results[5].resi, "992000000005", "trimmed");
+      const stored = await query(`SELECT resi FROM loader_scan_items WHERE batch_id = ? AND resi IN (${bad.map(() => "?").join(",")})`, [batchId, ...bad]);
+      assert.deepStrictEqual(stored, []);
+      assert.strictEqual((await lastAudit("loader.scan_recorded")).details.invalid, 5);
+      await query("DELETE FROM loader_scan_items WHERE batch_id = ? AND resi = '992000000005'", [batchId]);
     });
 
     await test("10 scans of one resi at the same moment: exactly one saved, 9 duplicates, nothing lost", async () => {
@@ -276,12 +290,45 @@ async function main() {
       assert.deepStrictEqual([r.status, r.json.batch.status, r.json.batch.closedBy], [200, "closed", admin.full_name]);
       let a = await lastAudit("loader.scan_closed");
       assert.deepStrictEqual([a.details.scanned, a.details.processed, a.details.unprocessed], [3, 1, 2]);
-      r = await request("POST", "/api/loader-scan/scan", { ...ctx, resi: ["TS2000000004"] });
+      r = await request("POST", "/api/loader-scan/scan", { ...ctx, resi: ["992000000004"] });
       assert.deepStrictEqual([r.status, r.json.code], [409, "BATCH_CLOSED"]);
       r = await request("POST", `/api/loader-scan/batches/${batchId}/reopen`);
       assert.deepStrictEqual([r.status, r.json.batch.status], [200, "open"]);
       a = await lastAudit("loader.scan_reopened");
       assert.strictEqual(Number(a.row.entity_id), batchId);
+    });
+
+    await test("recorded cabang voices: GET /sounds lists kartini.mp3, the file is served as audio; '../' and unknown → 404; no permission → 403", async () => {
+      const { config } = require("../server/config");
+      const os = require("os");
+      const keep = config.scanSounds.dir;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scan-sounds-live-"));
+      const bytes = Buffer.from("ID3-fake-recording-of-kartini");
+      fs.writeFileSync(path.join(dir, "kartini.mp3"), bytes);
+      config.scanSounds.dir = dir;
+      try {
+        currentUser = viewer;
+        const list = await request("GET", "/api/loader-scan/sounds");
+        assert.strictEqual(list.status, 200);
+        assert.deepStrictEqual(Object.keys(list.json.sounds), ["kartini"]);
+        const file = await request("GET", list.json.sounds.kartini);
+        assert.strictEqual(file.status, 200);
+        assert.ok(String(file.headers["content-type"]).startsWith("audio/mpeg"), file.headers["content-type"]);
+        assert.ok(file.buf.equals(bytes));
+        // A new recording shows up without a restart.
+        fs.writeFileSync(path.join(dir, "Subang Barat.wav"), bytes);
+        assert.deepStrictEqual(Object.keys((await request("GET", "/api/loader-scan/sounds")).json.sounds).sort(), ["kartini", "subang-barat"]);
+        for (const bad of ["/api/loader-scan/sounds/..%2F..%2Fpackage.json", "/api/loader-scan/sounds/kalijati.mp3"]) {
+          assert.strictEqual((await request("GET", bad)).status, 404, bad);
+        }
+        currentUser = { ...viewer, permissions: new Set() };
+        assert.strictEqual((await request("GET", "/api/loader-scan/sounds")).status, 403);
+        assert.strictEqual((await request("GET", list.json.sounds.kartini)).status, 403);
+      } finally {
+        config.scanSounds.dir = keep;
+        currentUser = superUser;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     await test("delete processed: a not-processed resi is never removed; one processed row; then all processed; counts + audit", async () => {
@@ -332,7 +379,7 @@ async function main() {
       currentUser = leaderHub;
       const o = await request("GET", "/api/loader-scan/options");
       assert.deepStrictEqual([o.status, o.json.scope, o.json.wilayah], [200, { mode: "missing" }, []]);
-      const r = await leaderScan(ctx, "TS2000000010");
+      const r = await leaderScan(ctx, "992000000010");
       assert.deepStrictEqual([r.status, r.json.code], [403, "SCOPE_MISSING"]);
       const a = await lastAudit("loader.scan_denied");
       assert.deepStrictEqual([a.details.reason, a.details.wilayah, Number(a.row.user_id || leaderId)], ["SCOPE_MISSING", W_NAME, leaderId]);
@@ -353,13 +400,13 @@ async function main() {
       const o = await request("GET", "/api/loader-scan/options");
       assert.deepStrictEqual(o.json.scope, { mode: "scoped", wilayahId: wId, wilayahName: W_NAME, kotaIds: null });
       assert.deepStrictEqual(o.json.wilayah.map((w) => [w.id, w.cabang.map((c) => c.name)]), [[wId, ["ZZ Cabang A", "ZZ Cabang B"]]]);
-      assert.strictEqual((await leaderScan({ wilayahId: wId, kotaId: kotaB }, "TS2000000011")).status, 200);
-      const other = await leaderScan(subang, "TS2000000012");
+      assert.strictEqual((await leaderScan({ wilayahId: wId, kotaId: kotaB }, "992000000011")).status, 200);
+      const other = await leaderScan(subang, "992000000012");
       assert.deepStrictEqual([other.status, other.json.code, other.json.message], [403, "SCOPE_WILAYAH", "Your account can only scan in its own wilayah."]);
       assert.strictEqual((await request("GET", `/api/loader-scan/batch?wilayahId=${w2Id}&kotaId=${kotaC}`)).status, 403);
       // a batch of W2 (made by an admin) is closed to the leader hub: items, export, finish
       currentUser = superUser;
-      const w2 = await leaderScan(subang, "TS2000000013");
+      const w2 = await leaderScan(subang, "992000000013");
       currentUser = leaderHub;
       for (const [m, u] of [["GET", "items?status=all"], ["GET", "export"], ["POST", "close"], ["POST", "delete-processed"]]) {
         assert.strictEqual((await request(m, `/api/loader-scan/batches/${w2.json.batch.id}/${u}`)).status, 403, u);
@@ -371,18 +418,18 @@ async function main() {
       currentUser = leaderHub;
       const o = await request("GET", "/api/loader-scan/options");
       assert.deepStrictEqual(o.json.wilayah[0].cabang.map((c) => c.id), [kotaA]);
-      assert.strictEqual((await leaderScan({ wilayahId: wId, kotaId: kotaA }, "TS2000000014")).status, 200);
-      const r = await leaderScan({ wilayahId: wId, kotaId: kotaB }, "TS2000000015");
+      assert.strictEqual((await leaderScan({ wilayahId: wId, kotaId: kotaA }, "992000000014")).status, 200);
+      const r = await leaderScan({ wilayahId: wId, kotaId: kotaB }, "992000000015");
       assert.deepStrictEqual([r.status, r.json.code], [403, "SCOPE_CABANG"]);
     });
 
     await test("flexible per account: a second leader hub set to W2 scans W2, not W; same role, different wilayah", async () => {
       assert.strictEqual((await setScope(leader2Id, { wilayahId: w2Id })).status, 200);
       currentUser = leaderHub2;
-      assert.strictEqual((await leaderScan(subang, "TS2000000016")).status, 200);
-      assert.strictEqual((await leaderScan(ctx, "TS2000000017")).status, 403);
+      assert.strictEqual((await leaderScan(subang, "992000000016")).status, 200);
+      assert.strictEqual((await leaderScan(ctx, "992000000017")).status, 403);
       currentUser = leaderHub;
-      assert.strictEqual((await leaderScan(ctx, "TS2000000018")).status, 200);
+      assert.strictEqual((await leaderScan(ctx, "992000000018")).status, 200);
     });
 
     await test("scope validation: cabang of another wilayah / unknown wilayah → 400; own account → 403; remove → blocked again", async () => {
@@ -397,17 +444,17 @@ async function main() {
       assert.deepStrictEqual([r.status, r.json.scan_scope], [200, null]);
       assert.strictEqual((await lastAudit("account.scan_scope_updated")).details.scope_to, null);
       currentUser = leaderHub;
-      assert.strictEqual((await leaderScan(ctx, "TS2000000019")).json.code, "SCOPE_MISSING");
+      assert.strictEqual((await leaderScan(ctx, "992000000019")).json.code, "SCOPE_MISSING");
       // the same account acting without the leader hub role is not limited
       currentUser = { ...leaderHub, roles: ["operational"] };
-      assert.strictEqual((await leaderScan(subang, "TS2000000020")).status, 200);
+      assert.strictEqual((await leaderScan(subang, "992000000020")).status, 200);
     });
 
     await test("permissions: view only → status yes, scan / finish / export 403; no view → 403", async () => {
       currentUser = viewer;
       assert.strictEqual((await request("GET", `/api/loader-scan/batch?wilayahId=${tasik.wilayahId}&kotaId=${tasik.kotaId}&date=${DATE}`)).status, 200);
       assert.strictEqual((await request("GET", `/api/loader-scan/batches/${batchId}/items?status=all`)).status, 200);
-      assert.strictEqual((await request("POST", "/api/loader-scan/scan", { ...ctx, resi: ["TS2000000099"] })).status, 403);
+      assert.strictEqual((await request("POST", "/api/loader-scan/scan", { ...ctx, resi: ["992000000099"] })).status, 403);
       assert.strictEqual((await request("POST", `/api/loader-scan/batches/${batchId}/close`)).status, 403);
       assert.strictEqual((await request("GET", `/api/loader-scan/batches/${batchId}/export`)).status, 403);
       currentUser = { ...viewer, permissions: new Set(["scan_resi.view", "scan_resi.export"]) };

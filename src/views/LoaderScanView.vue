@@ -9,7 +9,7 @@
  * file. The export is the TEMPLATE 3PL format.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, ClipboardList, Download, Lock, MapPin, RotateCcw, ScanLine, Search, ShieldAlert, Trash2, Wand2, XCircle } from 'lucide-vue-next'
+import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, ClipboardList, Download, Lock, MapPin, Play, RotateCcw, ScanLine, Search, ShieldAlert, Trash2, Volume2, VolumeX, Wand2, XCircle } from 'lucide-vue-next'
 import LoadingButton from '../components/LoadingButton.vue'
 import { useAsyncAction } from '../composables/useAsyncAction'
 import { authStore } from '../stores/auth'
@@ -19,19 +19,23 @@ import {
   cabangOptions,
   initialSelection,
   jakartaToday,
+  resiProblem,
   scanBlock,
   scanCardVisible,
   selectCabang,
   selectWilayah,
   splitResi,
   wilayahLocked,
+  type ResiProblem,
   type ScanScope,
   type ScanSelection,
   type WilayahScanOption,
 } from '../lib/loaderScan'
+import { branchSoundUrl, createScanSound, MUTE_KEY } from '../lib/scanSound'
 import {
   deleteProcessedItems,
   exportScan,
+  getBranchSounds,
   getScanBatch,
   getScanOptions,
   listScanItems,
@@ -150,24 +154,73 @@ watch(page, () => void loadItems())
 const pages = computed(() => Math.max(1, Math.ceil(itemsTotal.value / PAGE_SIZE)))
 
 // -- scanning: a queue, so fast scanner input is never lost or reordered -------------------
-interface Feedback extends Partial<ScanResult> { key: number; resi: string; state: 'pending' | 'ok' | 'duplicate' | 'invalid' | 'error'; error?: string }
+interface Feedback extends Partial<ScanResult> { key: number; resi: string; state: 'pending' | 'ok' | 'duplicate' | 'invalid' | 'error'; error?: string; problem?: ResiProblem }
 const feedback = ref<Feedback[]>([])
 const scanInput = ref('')
 const scanEl = ref<HTMLInputElement | null>(null)
 const pasteOpen = ref(false)
 const pasteText = ref('')
 let feedbackSeq = 0
-const queue: Array<{ entry: Feedback; ctx: ScanContext }> = []
+const queue: Array<{ entry: Feedback; ctx: ScanContext; cabang: string }> = []
 const sending = ref(false)
 
+// Sounds: success ALWAYS says the cabang name — its recording ("Kartini" →
+// sounds/cabang/kartini.mp3, levelled + crisp) or, without one, the device's most
+// natural Indonesian voice; failure is "tet tot" (lib/scanSound.ts).
+const sound = createScanSound()
+const muted = ref(sound.isMuted())
+const branchSounds = ref<Record<string, string>>({})
+const hasRecording = computed(() => Boolean(cabangName.value && branchSoundUrl(branchSounds.value, cabangName.value)))
+async function loadBranchSounds(): Promise<void> {
+  try {
+    branchSounds.value = await getBranchSounds()
+  } catch {
+    branchSounds.value = {} // no list → chime for every cabang; scanning still works
+  }
+  sound.setBranchSounds(branchSounds.value)
+  sound.preload(cabangName.value)
+}
+watch(cabangName, (name) => sound.preload(name))
+function toggleMute(): void {
+  sound.setMuted(!muted.value)
+  muted.value = sound.isMuted()
+}
+function onStorage(e: StorageEvent): void {
+  if (e.key === MUTE_KEY) muted.value = sound.isMuted()
+}
+/** Example buttons: hear the success / failure sound without scanning. */
+function previewSuccess(): void {
+  sound.unlock()
+  void sound.success(cabangName.value)
+}
+function previewFailure(): void {
+  sound.unlock()
+  sound.failure()
+}
+/** One sound per answer: any rejected / failed resi → "tet tot", else the cabang name. */
+function playResult(failed: boolean, cabang: string): void {
+  if (failed) sound.failure()
+  else void sound.success(cabang)
+}
+
+/**
+ * Every resi is checked here first (exactly 12 digits, lib/loaderScan.ts):
+ * a wrong one is rejected right away — never sent — with "tet tot".
+ */
 function enqueue(resiList: string[]): void {
   const c = ctx.value
   if (!c || block.value) return
+  sound.unlock()
+  const cabang = cabangName.value
+  let rejected = 0
   for (const resi of resiList) {
-    const entry: Feedback = { key: ++feedbackSeq, resi, state: 'pending' }
+    const problem = resiProblem(resi)
+    const entry: Feedback = problem ? { key: ++feedbackSeq, resi, state: 'invalid', problem } : { key: ++feedbackSeq, resi, state: 'pending' }
     feedback.value = [entry, ...feedback.value].slice(0, 30)
-    queue.push({ entry, ctx: c })
+    if (problem) rejected++
+    else queue.push({ entry, ctx: c, cabang })
   }
+  if (rejected) sound.failure()
   void drain()
 }
 function update(entry: Feedback, patch: Partial<Feedback>): void {
@@ -185,6 +238,7 @@ async function drain(): Promise<void> {
       try {
         const r = await sendScans(first, chunk.map((q) => q.entry.resi))
         r.results.forEach((res, i) => update(chunk[i].entry, { ...res, state: res.status }))
+        playResult(r.results.some((res) => res.status === 'invalid'), chunk[chunk.length - 1].cabang)
         // The server dates every scan itself (today in Asia/Jakarta).
         if (r.batch.date && r.batch.date !== date.value) {
           date.value = r.batch.date
@@ -197,6 +251,7 @@ async function drain(): Promise<void> {
       } catch (err) {
         const error = apiErrorMessage(err, 'loaderScan.scanFailed')
         for (const q of chunk) update(q.entry, { state: 'error', error })
+        playResult(true, '')
         if (ctx.value && same(ctx.value)) void loadBatch()
       }
     }
@@ -218,7 +273,11 @@ function submitPaste(): void {
 }
 function feedbackText(f: Feedback): string {
   if (f.state === 'pending') return t('loaderScan.fbPending')
-  if (f.state === 'invalid') return t('loaderScan.fbInvalid')
+  if (f.state === 'invalid') {
+    if (f.problem === 'not_number') return t('loaderScan.fbNotNumber')
+    if (f.problem === 'length') return t('loaderScan.fbLength', { length: formatNumber(f.resi.length) })
+    return t('loaderScan.fbInvalid')
+  }
   if (f.state === 'error') return t('loaderScan.fbError', { error: f.error || '' })
   const done = f.processed ? t('loaderScan.fbProcessed', { time: formatDateTime(f.processedAt ?? null) }) : t('loaderScan.fbUnprocessed')
   if (f.state === 'duplicate') {
@@ -315,15 +374,19 @@ let pollTimer = 0
 onMounted(() => {
   document.addEventListener('visibilitychange', refreshIfVisible)
   window.addEventListener('focus', refreshIfVisible)
+  window.addEventListener('storage', onStorage)
   pollTimer = window.setInterval(refreshIfVisible, 30000)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', refreshIfVisible)
   window.removeEventListener('focus', refreshIfVisible)
+  window.removeEventListener('storage', onStorage)
   window.clearInterval(pollTimer)
+  sound.stop()
 })
 
 onMounted(async () => {
+  void loadBranchSounds()
   try {
     const o = await getScanOptions()
     options.value = o.wilayah
@@ -448,13 +511,40 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
     <div v-if="cardVisible" class="grid gap-6 xl:grid-cols-3">
       <!-- 2. Scan -->
       <section class="card space-y-4 p-5" data-testid="scan-card">
-        <h2 class="section-title">{{ t('loaderScan.scanCard') }}</h2>
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="section-title">{{ t('loaderScan.scanCard') }}</h2>
+          <button
+            type="button"
+            class="btn btn-secondary px-2.5 py-1.5 text-xs"
+            data-testid="scan-sound-toggle"
+            :aria-pressed="muted"
+            :title="muted ? t('loaderScan.soundOff') : t('loaderScan.soundOn')"
+            @click="toggleMute"
+          >
+            <VolumeX v-if="muted" :size="16" />
+            <Volume2 v-else :size="16" />
+            {{ muted ? t('loaderScan.soundOff') : t('loaderScan.soundOn') }}
+          </button>
+        </div>
         <p class="flex flex-wrap items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-3 text-xl font-extrabold text-white" data-testid="scan-target">
           <MapPin :size="20" class="shrink-0" />
           <span>{{ wilayahName }}</span>
           <ChevronRight :size="20" class="shrink-0 opacity-70" />
           <span>{{ cabangName }}</span>
         </p>
+        <div v-if="!muted" class="-mt-2 space-y-1.5">
+          <p class="text-xs text-slate-500" data-testid="scan-sound-source" :data-source="hasRecording ? 'file' : 'speech'">
+            {{ hasRecording ? t('loaderScan.soundRecording', { cabang: cabangName }) : t('loaderScan.soundVoice', { cabang: cabangName }) }}
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100" data-testid="scan-sound-try-ok" @click="previewSuccess">
+              <Play :size="12" /> {{ t('loaderScan.soundTryOk') }}
+            </button>
+            <button type="button" class="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100" data-testid="scan-sound-try-fail" @click="previewFailure">
+              <Play :size="12" /> {{ t('loaderScan.soundTryFail') }}
+            </button>
+          </div>
+        </div>
         <div v-if="block" class="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800" data-testid="scan-blocked">
           <Lock :size="18" class="mt-0.5 shrink-0" />
           <span>{{ t(BLOCK_TEXT[block]) }}</span>
@@ -468,6 +558,7 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
             class="input font-mono text-base"
             data-testid="scan-input"
             autocomplete="off"
+            inputmode="numeric"
             :placeholder="block ? t('loaderScan.scanLocked') : t('loaderScan.scanPlaceholder')"
             :disabled="Boolean(block)"
             @keydown.enter.prevent="onScanEnter"

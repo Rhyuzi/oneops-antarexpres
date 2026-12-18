@@ -97,6 +97,13 @@ const config = {
     jneService: String(env.LOADER_JNE_SERVICE || "REG").trim() || "REG",
   },
 
+  // --- Scan resi 3PL: recorded cabang voices ----------------------------------
+  // One audio file per cabang (kartini.mp3, subang-barat.wav, …), read on every
+  // request — drop a file in, no rebuild / restart. See sounds/cabang/README.md.
+  scanSounds: {
+    dir: env.SCAN_SOUNDS_DIR ? path.resolve(env.SCAN_SOUNDS_DIR) : path.join(__dirname, "..", "sounds", "cabang"),
+  },
+
   // --- Bootstrap admin ------------------------------------------------------
   // If the users table is empty at startup and this password is set, an
   // 'admin' super_admin account is created automatically.

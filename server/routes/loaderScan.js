@@ -5,6 +5,8 @@
  * Mounted in server/index.js behind requireAuth + requirePermission("scan_resi.view").
  *
  *   GET  /options                                    wilayah → cabang (Master Data)
+ *   GET  /sounds                                     recorded cabang voices { branchKey: url } (sounds/cabang/)
+ *   GET  /sounds/:file                               one of those files (404 when not listed)
  *   GET  /batch?wilayahId&kotaId&date                batch of that day + counts (null when nothing yet)
  *   POST /scan            scan_resi.scan                { wilayahId, kotaId, resi: string | string[] } — always today (Asia/Jakarta)
  *   POST /batches/:id/close | /reopen   scan_resi.scan  operation finished / continue scanning
@@ -30,6 +32,8 @@ const { requirePermission } = require("../modulePermissions");
 const { logAudit } = require("../audit");
 const scan = require("../loader/scan");
 const scanScope = require("../loader/scanScope");
+const scanSounds = require("../loader/scanSounds");
+const { config } = require("../config");
 
 const router = express.Router();
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -56,6 +60,21 @@ async function allowed(req, wilayahId, kotaId) {
   scanScope.assertAllowed(scope, wilayahId, kotaId);
   return scope;
 }
+
+// Recorded cabang voices (server/loader/scanSounds.js). Read-only, scan_resi.view
+// (the mount) is enough; nothing to audit.
+router.get("/sounds", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  return res.json({ ok: true, sounds: scanSounds.listBranchSounds(config.scanSounds.dir) });
+});
+router.get("/sounds/:file", (req, res) => {
+  const f = scanSounds.soundFile(config.scanSounds.dir, req.params.file);
+  if (!f) return res.status(404).json({ ok: false, error: "Sound not found.", code: "SOUND_NOT_FOUND" });
+  res.type(f.mime);
+  // The URL carries ?v=<mtime>: a replaced recording gets a new URL.
+  res.set("Cache-Control", "private, max-age=86400");
+  return res.sendFile(f.abs);
+});
 
 router.get("/options", async (req, res) => {
   try {

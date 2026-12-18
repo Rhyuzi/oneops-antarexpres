@@ -60,8 +60,17 @@ function normalizeResi(v) {
   return String(v === null || v === undefined ? "" : v).replace(/\s+/g, "").toUpperCase();
 }
 
-/** Letters, digits and "-" only, 6–40 characters (SiCepat / JNE / partner AWB). */
+/** A scanned resi: exactly 12 digits (0-9), nothing else. */
+const SCAN_RESI_RE = /^\d{12}$/;
 function isValidResi(resi) {
+  return typeof resi === "string" && SCAN_RESI_RE.test(resi);
+}
+
+/**
+ * A resi in a Loader template (letters, digits and "-", 6–40 characters). Kept
+ * lenient: marking a template row processed never hurts, only scanning is strict.
+ */
+function isTemplateResi(resi) {
   return /^[A-Z0-9-]{6,40}$/.test(resi);
 }
 
@@ -87,10 +96,13 @@ const idOf = (v) => {
   return Number.isInteger(n) && n > 0 ? n : null;
 };
 
-/** DB "YYYY-MM-DD HH:mm:ss" (UTC, dateStrings) → ISO string. */
+/** DB "YYYY-MM-DD HH:mm:ss" (session time zone = server clock, dateStrings) → ISO string. */
 function iso(v) {
   if (!v) return null;
-  const d = new Date(String(v).replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(v)) ? "" : "Z"));
+  // DB timestamps (dateStrings) are in the MySQL session time zone = the server's
+  // own clock (SYSTEM, WIB), like every other module that returns them as-is —
+  // so read them as server-local time, never as UTC (that showed scans +7 h late).
+  const d = new Date(String(v).replace(" ", "T"));
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
@@ -112,7 +124,7 @@ function templateRows(table) {
   const out = [];
   for (const r of table.rows) {
     const resi = normalizeResi(r && r[resiIndex]);
-    if (!isValidResi(resi) || seen.has(resi)) continue;
+    if (!isTemplateResi(resi) || seen.has(resi)) continue;
     seen.add(resi);
     const data = {};
     for (const c of columns) {
@@ -282,7 +294,7 @@ function batchView(b, counts) {
  * Records scanned resi (one request = up to 500, in order). Per resi:
  *   ok         saved (processed tells whether the Loader already processed it)
  *   duplicate  already scanned in this batch (scan_count + 1, first scan kept)
- *   invalid    not a resi (nothing stored)
+ *   invalid    not exactly 12 digits (nothing stored)
  */
 async function recordScans(ctx, input, user) {
   const list = splitResiInput(input);
@@ -335,7 +347,7 @@ async function recordScans(ctx, input, user) {
  */
 async function markProcessed(rows, meta = {}) {
   try {
-    const list = (rows || []).filter((r) => r && isValidResi(r.resi));
+    const list = (rows || []).filter((r) => r && isTemplateResi(r.resi));
     if (!list.length) return { marked: 0, scanned: 0 };
     for (let i = 0; i < list.length; i += 500) {
       const chunk = list.slice(i, i + 500);
@@ -467,6 +479,8 @@ module.exports = {
   ScanError,
   normalizeResi,
   isValidResi,
+  isTemplateResi,
+  SCAN_RESI_RE,
   splitResiInput,
   jakartaDate,
   isValidDate,

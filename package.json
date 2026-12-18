@@ -16,7 +16,9 @@
     "hash-password": "node server/scripts/hash-password.js",
     "loader:import": "node server/scripts/import-kebutuhan-loader.js",
     "loader:hubs": "node server/scripts/import-datahub.js",
-    "storage:r2-cleanup": "node server/scripts/r2-cleanup.js"
+    "storage:r2-cleanup": "node server/scripts/r2-cleanup.js",
+    "sounds:check": "node server/scripts/scan-sounds-check.js",
+    "sounds:generate": "node server/scripts/scan-sounds-generate.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.600.0",

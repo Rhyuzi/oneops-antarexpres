@@ -93,7 +93,7 @@ async function main() {
   const probe = async () => {
     const out = {};
     out.options = (await request("GET", "/api/loader-scan/options", { cookie: U })).status;
-    const sc = await request("POST", "/api/loader-scan/scan", { cookie: U, body: { ...ctx, resi: [`ZP${SUFFIX.toUpperCase()}01`.slice(0, 20)] } });
+    const sc = await request("POST", "/api/loader-scan/scan", { cookie: U, body: { ...ctx, resi: [`99${String(Date.now()).slice(-10)}`] } });
     out.scan = sc.status;
     if (sc.json && sc.json.batch) batchId = sc.json.batch.id;
     if (batchId) {
@@ -119,7 +119,7 @@ async function main() {
       const me = (await request("GET", "/api/auth/me", { cookie: S })).json.user.permissions;
       assert.ok(KEYS.every((k) => me.includes(k)), JSON.stringify(me));
       assert.strictEqual((await request("GET", "/api/loader-scan/options", { cookie: S })).status, 200);
-      const r = await request("POST", "/api/loader-scan/scan", { cookie: S, body: { ...ctx, resi: ["ZPADMIN0001"] } });
+      const r = await request("POST", "/api/loader-scan/scan", { cookie: S, body: { ...ctx, resi: ["990000000001"] } });
       assert.strictEqual(r.status, 200, JSON.stringify(r.json));
       batchId = r.json.batch.id;
     });

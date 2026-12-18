@@ -64,6 +64,7 @@ retried.
 | `SICEPAT_BASE_URL` | `https://podapi.sicepat.com/` | point at a mock for tests |
 | `LOADER_SENDER_PHONE` | `6282121221355` | Result 3PL `NO HANDPHONE PENGIRIM` (digits) |
 | `LOADER_JNE_SERVICE` | `REG` | Result 3PL `SERVICE` |
+| `SCAN_SOUNDS_DIR` | `sounds/cabang` | Scan resi 3PL: folder with the recorded cabang voices (keep it outside the code in production) |
 
 ## Permissions
 
@@ -409,11 +410,40 @@ have not.
    cabang + date with time and user, and answered per resi: saved — **not
    processed yet** (or "already processed in Loader Kodepos (time)" when its
    template was processed earlier), already scanned (time + who), or invalid
-   (letters, digits, "-", 6–40 characters; not saved). The browser sends scans
+   (not saved). **A resi is exactly 12 digits** (`^\d{12}$`, after trimming
+   spaces): letters / symbols ("digits only") or another length ("read n
+   digits") are rejected in the browser before anything is sent, and the
+   server (`isValidResi` in `server/loader/scan.js`) answers `invalid` for
+   them too. Loader templates keep the lenient rule (`isTemplateResi`) for
+   marking processed. The browser sends scans
    in a queue, in order, so fast scanning loses nothing; a failed send is shown
    in red ("NOT saved — scan again"). The server is race-free: a resi is saved
    once per day + cabang even if two operators scan it at the same moment
    (unique key; a repeat raises `scan_count`).
+   **Sounds** (`src/lib/scanSound.ts`): every saved scan **says the cabang
+   name** — mandatory. First choice is the **recorded voice** of that cabang
+   (scanning at Kartini plays `sounds/cabang/kartini.mp3`; file name = cabang
+   name, case / spaces / "Kab." ignored; how to add one:
+   [sounds/cabang/README.md](../sounds/cabang/README.md); `npm run
+   sounds:check` lists the cabang still without one; `npm run sounds:generate`
+   makes them with the natural Indonesian neural voice id-ID-ArdiNeural via
+   edge-tts — only cabang names are sent, the mp3 files play offline). The list comes from
+   `GET /api/loader-scan/sounds`, read from the folder on every request — no
+   rebuild or restart. Recordings are decoded with Web Audio and played at one
+   loudness (`loudnessGain`: RMS of the spoken part → -14 dBFS, peak-limited)
+   through a 120 Hz high-pass, a +4 dB presence lift at 3 kHz and a
+   compressor, so they sound equally clear and firm. No recording / it cannot
+   load → the name is still spoken, by the most natural Indonesian device
+   voice (`pickVoice`: "Natural" / "Online" / "Google" voices first, rate
+   0.9). Only a device that can neither play audio nor speak gets a chime. A
+   rejected resi or a failed send plays a loud **"tet tot"** (two square-wave
+   tones, high → low). One sound per answer; a new sound stops the previous
+   one, so fast scanning never piles up; blocked autoplay / missing APIs fall
+   through to the next step, never an error. The *Suara aktif / mati* button
+   mutes it (localStorage `oneops.loaderScan.muted`, shared by every tab);
+   under the cabang the page says whether this cabang has a recording. An
+   already-scanned resi is recorded again, so it says the cabang name too
+   (the amber row tells it apart).
 3. **Processed = Loader Kodepos.** A scan never marks a resi processed. When
    Loader Kodepos produces a loader file — file mode (`POST /api/loader/process`)
    or a finished API-mode job — every resi of that template is written to

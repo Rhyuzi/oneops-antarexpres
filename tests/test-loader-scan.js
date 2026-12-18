@@ -54,16 +54,37 @@ test("scanner input is normalised: spaces removed, upper case", () => {
   assert.strictEqual(S.normalizeResi(" 0045 1234 5678\t"), "004512345678");
   assert.strictEqual(S.normalizeResi("jp1234567890"), "JP1234567890");
 });
-test("valid resi: letters, digits, '-', 6–40 characters", () => {
-  for (const ok of ["004512345678", "JP1234567890", "CGK-123456"]) assert.ok(S.isValidResi(ok), ok);
-  for (const bad of ["", "12345", "ABC/123456", "A".repeat(41), "RESI#1234"]) assert.ok(!S.isValidResi(bad), bad);
+const GOOD_RESI = ["004512345678", "000000000000", "999999999999"];
+const BAD_RESI = ["", "   ", "12345", "00451234567", "0045123456789", "JP1234567890", "00451234567A", "0045-1234567", "0045.1234567", "١٢٣٤٥٦٧٨٩٠١٢", "+04512345678", "004512345678\n1"];
+test("scan resi = exactly 12 digits 0-9 (server): < 12, > 12, letters, symbols, empty → invalid", () => {
+  for (const ok of GOOD_RESI) assert.ok(S.isValidResi(ok), ok);
+  for (const bad of BAD_RESI) assert.ok(!S.isValidResi(bad), JSON.stringify(bad));
+  assert.ok(!S.isValidResi(null) && !S.isValidResi(undefined) && !S.isValidResi(4512345678));
+  assert.strictEqual(String(S.SCAN_RESI_RE), "/^\\d{12}$/");
+});
+test("scan resi (browser, lib/loaderScan.ts): same rule; trims; tells WHY (empty / not_number / length)", () => {
+  for (const ok of GOOD_RESI) assert.strictEqual(L.resiProblem(ok), null, ok);
+  for (const bad of BAD_RESI) assert.strictEqual(L.resiProblem(bad) === null, S.isValidResi(bad), `client = server for ${JSON.stringify(bad)}`);
+  assert.strictEqual(L.resiProblem("  004512345678  "), null, "trimmed");
+  assert.strictEqual(L.resiProblem(""), "empty");
+  assert.strictEqual(L.resiProblem("   "), "empty");
+  assert.strictEqual(L.resiProblem(null), "empty");
+  assert.strictEqual(L.resiProblem("JP1234567890"), "not_number");
+  assert.strictEqual(L.resiProblem("0045-1234567"), "not_number");
+  assert.strictEqual(L.resiProblem("12345"), "length");
+  assert.strictEqual(L.resiProblem("0045123456789"), "length");
+  assert.strictEqual(L.resiProblem(4512345678), "length", "an Excel number without its leading zeros");
+  assert.strictEqual(L.resiProblem(904512345678), null);
+});
+test("Loader templates keep the lenient resi rule for marking processed", () => {
+  for (const ok of ["004512345678", "JP1234567890", "CGK-123456"]) assert.ok(S.isTemplateResi(ok), ok);
+  for (const bad of ["", "12345", "ABC/123456", "A".repeat(41)]) assert.ok(!S.isTemplateResi(bad), bad);
 });
 test("paste: lines, commas, semicolons and spaces all split; empties dropped (server and client agree)", () => {
   const text = "0045123\n  jp999999 ,CGK-1234;\n\nabc123";
   assert.deepStrictEqual(S.splitResiInput(text), ["0045123", "JP999999", "CGK-1234", "ABC123"]);
   assert.deepStrictEqual(L.splitResi(text), S.splitResiInput(text));
-  assert.strictEqual(L.isValidResi("JP999999"), true);
-  assert.strictEqual(L.isValidResi("12"), false);
+  assert.deepStrictEqual(L.splitResi(" 004512345678 \t\n004512345679 "), ["004512345678", "004512345679"]);
 });
 test("operational date = Asia/Jakarta (UTC+7): 18:30 UTC is already the next day", () => {
   assert.strictEqual(S.jakartaDate(new Date("2026-12-17T18:30:00Z")), "2026-12-18");
@@ -397,5 +418,325 @@ test("i18n: delete texts in both languages", () => {
   setLocale("en");
 });
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+// =============================================================================
+section("Scan sounds (src/lib/scanSound.ts, fake browser APIs) — the cabang name is ALWAYS said");
+const SND = bundle("src/lib/scanSound.ts");
+const SSRV = require("../server/loader/scanSounds");
+/**
+ * Fake Web Audio (decode + buffer source + filters + compressor), <audio>,
+ * fetch, speechSynthesis and localStorage that record everything.
+ */
+function fakeEnv(opts = {}) {
+  const log = [];
+  const store = new Map();
+  const fetched = [];
+  const param = (name) => ({ value: 0, setValueAtTime: (v) => log.push([name, v]), linearRampToValueAtTime: () => {} });
+  const node = (kind, extra = {}) => ({ kind, connect: (n) => { log.push(["connect", kind, n && n.kind ? n.kind : "destination"]); return n; }, disconnect: () => {}, ...extra });
+  const samples = opts.samples || new Float32Array([0, 0.05, -0.05, 0.05, -0.05, 0]); // a quiet recording
+  const ctx = {
+    currentTime: 0,
+    state: "suspended",
+    destination: { kind: "destination" },
+    resume: () => { log.push(["resume"]); return opts.resumeRejects ? Promise.reject(new Error("autoplay")) : Promise.resolve(); },
+    createOscillator: () => { const o = node("osc", { type: "", frequency: param("freq"), start: () => log.push(["start", o.type]), stop: (t) => { if (t === undefined) log.push(["stop-osc"]); } }); return o; },
+    createGain: () => node("gain", { gain: param("gain") }),
+    ...(opts.noDecode ? {} : {
+      decodeAudioData: (data) => (opts.decodeFails ? Promise.reject(new Error("EncodingError")) : Promise.resolve({ numberOfChannels: 1, length: samples.length, getChannelData: () => samples, src: data.src })),
+      createBufferSource: () => { const s = node("source", { buffer: null, start: () => log.push(["play-buffer", s.buffer && s.buffer.src]), stop: () => log.push(["stop-buffer"]) }); return s; },
+      createBiquadFilter: () => { const f = node("filter", { type: "", frequency: { value: 0 }, gain: { value: 0 }, Q: { value: 0 } }); log.push(["filter", f]); return f; },
+      createDynamicsCompressor: () => { const c = node("compressor", { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 } }); log.push(["compressor", c]); return c; },
+    }),
+  };
+  const speech = {
+    speak: (u) => log.push(["speak", u.text, u.lang, u.voice ? u.voice.name : null, u.rate, u.volume]),
+    cancel: () => log.push(["cancel-speech"]),
+    getVoices: () => opts.voices || [],
+    speaking: true,
+  };
+  const env = {
+    audioContext: () => (opts.noAudio ? null : ctx),
+    audio: (src) => {
+      return { currentTime: 5, volume: 0.3, preload: "", load: () => {}, pause: () => log.push(["pause", src]), play: () => { log.push(["play-element", src]); return opts.elementFails ? Promise.reject(new Error("NotAllowedError")) : Promise.resolve(); } };
+    },
+    fetchAudio: (src) => { fetched.push(src); return opts.fetchFails ? Promise.reject(new Error("HTTP 404")) : Promise.resolve({ src }); },
+    speech: () => (opts.noSpeech ? null : speech),
+    utterance: (text) => (opts.noSpeech ? null : { text, lang: "", rate: 0, pitch: 0, volume: 0 }),
+    storage: () => ({ getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) }),
+  };
+  return { env, log, store, fetched };
+}
+const asyncTests = [];
+const testAsync = (name, fn) => asyncTests.push([name, fn]);
+const freqs = (log) => log.filter((l) => l[0] === "freq").map((l) => l[1]);
+const waves = (log) => log.filter((l) => l[0] === "start").map((l) => l[1]);
+const said = (log) => log.filter((l) => l[0] === "speak").map((l) => l[1]);
+const KARTINI = { kartini: "/api/loader-scan/sounds/kartini.mp3?v=1" };
+
+testAsync('scan OK at "Kartini" → the recording kartini.mp3 is played (Web Audio), nothing else', async () => {
+  const { env, log, fetched } = fakeEnv();
+  const s = SND.createScanSound(env, { branchSounds: KARTINI });
+  assert.strictEqual(await s.success("Kartini"), "file");
+  assert.deepStrictEqual(fetched, [KARTINI.kartini]);
+  assert.deepStrictEqual(log.filter((l) => l[0] === "play-buffer"), [["play-buffer", KARTINI.kartini]]);
+  assert.deepStrictEqual([said(log), freqs(log)], [[], []], "no speech, no chime");
+  await s.success("Kartini");
+  assert.strictEqual(fetched.length, 1, "decoded once, then reused");
+});
+testAsync("recording is levelled + crisp: gain to the target loudness, high-pass 120 Hz, presence 3 kHz, compressor", async () => {
+  const { env, log } = fakeEnv();
+  await SND.createScanSound(env, { branchSounds: KARTINI }).success("Kartini");
+  const gain = log.find((l) => l[0] === "gain")[1];
+  assert.ok(Math.abs(gain - 4) < 1e-5, `quiet file (rms 0.05) lifted ×4 to rms 0.2: ${gain}`);
+  const filters = log.filter((l) => l[0] === "filter").map((l) => [l[1].type, l[1].frequency.value, l[1].gain.value]);
+  assert.deepStrictEqual(filters, [["highpass", 120, 0], ["peaking", 3000, 4]]);
+  const comp = log.find((l) => l[0] === "compressor")[1];
+  assert.deepStrictEqual([comp.threshold.value, comp.ratio.value], [-18, 4]);
+  const chain = log.filter((l) => l[0] === "connect").map((l) => `${l[1]}→${l[2]}`);
+  assert.deepStrictEqual(chain, ["source→filter", "filter→filter", "filter→gain", "gain→compressor", "compressor→destination"]);
+});
+testAsync("loudnessGain: quiet lifted, loud lowered, peaks never clip, silence ignored, a whisper capped", async () => {
+  const near = (a, b) => Math.abs(a - b) < 1e-5;
+  assert.ok(near(SND.loudnessGain([new Float32Array([0.05, -0.05])]), 4), "quiet ×4");
+  assert.ok(near(SND.loudnessGain([new Float32Array([0.5, -0.5, 0.5])]), 0.4), "loud ×0.4");
+  const spiky = new Float32Array(100).map((_, i) => (i % 2 ? 0.03 : -0.03)); spiky[0] = 0.9; // quiet voice, one loud click
+  assert.ok(near(SND.loudnessGain([spiky]), 0.98 / 0.9), "peak limit wins: no clipping");
+  const padded = new Float32Array(1000); padded.set([0.05, -0.05, 0.05], 500);
+  assert.ok(near(SND.loudnessGain([padded]), 4), "lead-in / tail silence does not count");
+  assert.strictEqual(SND.loudnessGain([new Float32Array([0.021, -0.021])]), SND.LOUDNESS.maxGain, "whisper capped");
+  assert.strictEqual(SND.loudnessGain([new Float32Array(10)]), 1, "silent file untouched");
+  assert.strictEqual(SND.loudnessGain([]), 1);
+});
+testAsync("lead-in silence is skipped: playback starts 20 ms before the voice", async () => {
+  const ch = new Float32Array(48000); ch[24000] = 0.5; // voice starts at 0.5 s
+  assert.ok(Math.abs(SND.leadInSeconds([ch], 48000) - 0.48) < 1e-9);
+  assert.strictEqual(SND.leadInSeconds([new Float32Array([0.5, 0.1])], 48000), 0, "starts at once");
+  assert.strictEqual(SND.leadInSeconds([new Float32Array(10)], 48000), 0, "silent file");
+  assert.strictEqual(SND.leadInSeconds([ch], 0), 0, "unknown rate");
+  const samples = new Float32Array(2400); samples.fill(0.1, 1200); // 24 kHz, voice at 0.05 s
+  const { env, log } = fakeEnv({ samples });
+  const real = env.audioContext;
+  env.audioContext = () => { const c = real(); const dec = c.decodeAudioData; c.decodeAudioData = (d) => dec(d).then((b) => ({ ...b, sampleRate: 24000 })); const mk = c.createBufferSource; c.createBufferSource = () => { const s = mk(); s.start = (when, offset) => log.push(["start-at", when, offset]); return s; }; return c; };
+  await SND.createScanSound(env, { branchSounds: KARTINI }).success("Kartini");
+  const at = log.find((l) => l[0] === "start-at");
+  assert.ok(at && at[1] === 0 && Math.abs(at[2] - 0.03) < 1e-9, JSON.stringify(at));
+});
+testAsync("mapping: 'Kab. KARTINI', ' kartini ' → same file; list from the server via setBranchSounds()", async () => {
+  assert.strictEqual(SND.branchKey(" Kab. KARTINI "), "kartini");
+  assert.strictEqual(SND.branchKey("Subang Barat"), "subang-barat");
+  assert.strictEqual(SND.branchSoundUrl(KARTINI, "Kab. Kartini"), KARTINI.kartini);
+  assert.strictEqual(SND.branchSoundUrl(KARTINI, "Kalijati"), null);
+  assert.strictEqual(SND.branchSoundUrl(KARTINI, "constructor"), null, "no prototype keys");
+  const { env, log } = fakeEnv();
+  const s = SND.createScanSound(env);
+  s.setBranchSounds(KARTINI);
+  assert.strictEqual(await s.success(" KARTINI "), "file");
+  assert.ok(log.some((l) => l[0] === "play-buffer"));
+});
+testAsync('no recording for the cabang → the NAME is still said ("Kalijati"), by the most natural Indonesian voice', async () => {
+  const voices = [
+    { lang: "en-US", name: "Microsoft Aria Online (Natural)" },
+    { lang: "id-ID", name: "Microsoft Andika - Indonesian", localService: true },
+    { lang: "id-ID", name: "Microsoft Gadis Online (Natural) - Indonesian", localService: false },
+    { lang: "id-ID", name: "Google Bahasa Indonesia", localService: false },
+  ];
+  const { env, log } = fakeEnv({ voices });
+  assert.strictEqual(await SND.createScanSound(env, { branchSounds: KARTINI }).success("Kab. Kalijati"), "speech");
+  assert.deepStrictEqual(log.filter((l) => l[0] === "speak"), [["speak", "Kalijati", "id-ID", "Microsoft Gadis Online (Natural) - Indonesian", 0.9, 1]]);
+  assert.deepStrictEqual(freqs(log), [], "never a chime instead of the name");
+  assert.strictEqual(SND.pickVoice(voices.filter((v) => !/Natural/.test(v.name))).name, "Google Bahasa Indonesia");
+  assert.strictEqual(SND.pickVoice([{ lang: "en-US", name: "x" }]), null, "no Indonesian voice → browser default, lang id-ID");
+});
+testAsync("recording cannot load (404 / broken) → <audio> tried → name spoken; every rejection caught", async () => {
+  const seen = [];
+  const onUnhandled = (e) => seen.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  let f = fakeEnv({ fetchFails: true, elementFails: true });
+  assert.strictEqual(await SND.createScanSound(f.env, { branchSounds: KARTINI }).success("Kartini"), "speech");
+  assert.deepStrictEqual(said(f.log), ["Kartini"]);
+  assert.ok(f.log.some((l) => l[0] === "play-element"), "<audio> tried first");
+  f = fakeEnv({ decodeFails: true });
+  assert.strictEqual(await SND.createScanSound(f.env, { branchSounds: KARTINI }).success("Kartini"), "file", "undecodable → the browser plays the file itself");
+  assert.deepStrictEqual(f.log.filter((l) => l[0] === "play-element"), [["play-element", KARTINI.kartini]]);
+  f = fakeEnv({ noDecode: true });
+  assert.strictEqual(await SND.createScanSound(f.env, { branchSounds: KARTINI }).success("Kartini"), "file", "no Web Audio decoding → <audio>");
+  await new Promise((r) => setTimeout(r, 20));
+  process.removeListener("unhandledRejection", onUnhandled);
+  assert.deepStrictEqual(seen, []);
+});
+testAsync("a failed load is retried next scan (file added / network back)", async () => {
+  let fail = true;
+  const { env, fetched } = fakeEnv();
+  const real = env.fetchAudio;
+  env.fetchAudio = (src) => (fail ? Promise.reject(new Error("offline")) : real(src));
+  const s = SND.createScanSound(env, { branchSounds: KARTINI });
+  await s.success("Kartini");
+  await new Promise((r) => setTimeout(r, 0));
+  fail = false;
+  assert.strictEqual(await s.success("Kartini"), "file");
+  assert.strictEqual(fetched.length, 1);
+});
+testAsync("device can neither play nor speak → chime as the very last resort; nothing at all → silent, no throw", async () => {
+  let f = fakeEnv({ noSpeech: true });
+  assert.strictEqual(await SND.createScanSound(f.env).success("Kartini"), "chime");
+  assert.deepStrictEqual(freqs(f.log), SND.OK_TONES.map((t) => t.freq));
+  f = fakeEnv({ noSpeech: true, noAudio: true });
+  assert.strictEqual(await SND.createScanSound(f.env).success("Kartini"), "none");
+  const broken = { audio: () => { throw new Error("x"); }, audioContext: () => { throw new Error("x"); }, speech: () => { throw new Error("x"); }, storage: () => { throw new Error("x"); } };
+  assert.strictEqual(await SND.createScanSound(broken, { branchSounds: KARTINI }).success("Kartini"), "none");
+  assert.strictEqual(SND.createScanSound(broken).failure(), "none");
+});
+testAsync('failure = "tet tot": two loud square-wave tones, high then low; stops the cabang voice first', async () => {
+  const { env, log } = fakeEnv();
+  const s = SND.createScanSound(env, { branchSounds: KARTINI });
+  await s.success("Kartini");
+  log.length = 0;
+  assert.strictEqual(s.failure(), "tone");
+  assert.deepStrictEqual(log[0], ["stop-buffer"], "recording stopped");
+  assert.deepStrictEqual(freqs(log), [988, 440]);
+  assert.deepStrictEqual(waves(log), ["square", "square"]);
+  await s.success("Kalijati");
+  log.length = 0;
+  s.failure();
+  assert.deepStrictEqual(log[0], ["cancel-speech"], "spoken name stopped");
+});
+testAsync("fast scanning: only the latest sound plays; each new one stops the previous", async () => {
+  const { env, log } = fakeEnv();
+  const s = SND.createScanSound(env, { branchSounds: KARTINI });
+  const a = s.success("Kartini");
+  const b = s.success("Kartini");
+  assert.deepStrictEqual(await Promise.all([a, b]), ["none", "file"], "the older one gave way while loading");
+  assert.strictEqual(log.filter((l) => l[0] === "play-buffer").length, 1);
+  await s.success("Kartini");
+  assert.strictEqual(log.filter((l) => l[0] === "stop-buffer").length, 1, "previous play stopped");
+  s.failure();
+  s.failure();
+  assert.strictEqual(log.filter((l) => l[0] === "stop-osc").length, 2, "first tet-tot stopped by the second");
+});
+testAsync("preload(cabang) decodes the recording ahead → the first scan needs no fetch", async () => {
+  const { env, fetched } = fakeEnv();
+  const s = SND.createScanSound(env, { branchSounds: KARTINI });
+  s.preload("Kalijati");
+  s.preload("Kartini");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(fetched, [KARTINI.kartini]);
+  await s.success("Kartini");
+  assert.strictEqual(fetched.length, 1);
+});
+testAsync("autoplay blocked for Web Audio (resume() rejects) → no unhandled rejection", async () => {
+  const seen = [];
+  const onUnhandled = (e) => seen.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  const { env } = fakeEnv({ resumeRejects: true });
+  const s = SND.createScanSound(env);
+  s.unlock();
+  s.failure();
+  await new Promise((r) => setTimeout(r, 20));
+  process.removeListener("unhandledRejection", onUnhandled);
+  assert.deepStrictEqual(seen, []);
+});
+testAsync("mute: no recording, no voice, no tet-tot; stored in localStorage; unmute plays again", async () => {
+  const { env, log, store } = fakeEnv();
+  const s = SND.createScanSound(env, { branchSounds: KARTINI });
+  s.setMuted(true);
+  assert.strictEqual(store.get(SND.MUTE_KEY), "1");
+  assert.strictEqual(SND.MUTE_KEY, "oneops.loaderScan.muted");
+  assert.ok(SND.createScanSound(env).isMuted(), "another tab / page sees it");
+  log.length = 0;
+  assert.strictEqual(await s.success("Kartini"), "muted");
+  assert.strictEqual(await s.success("Kalijati"), "muted");
+  assert.strictEqual(s.failure(), "muted");
+  assert.deepStrictEqual(log, []);
+  s.setMuted(false);
+  assert.strictEqual(await s.success("Kartini"), "file");
+});
+
+test("server folder listing: kartini.mp3, 'Subang Barat.wav', aliases.json; other files / empty / too big ignored", () => {
+  const os = require("os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scan-sounds-"));
+  try {
+    const put = (name, bytes) => fs.writeFileSync(path.join(dir, name), Buffer.alloc(bytes, 1));
+    put("Kartini.mp3", 100);
+    put("kartini.wav", 100); // .mp3 wins
+    put("Subang Barat.wav", 100);
+    put("Kab. Garut.OGG", 100);
+    put("notes.txt", 10);
+    put("README.md", 10);
+    put("empty.mp3", 0);
+    put("huge.mp3", SSRV.MAX_BYTES + 1);
+    fs.writeFileSync(path.join(dir, "aliases.json"), JSON.stringify({ KRT: "kartini", "Kota Garut": "garut", nope: "missing" }));
+    const list = SSRV.listBranchSounds(dir);
+    assert.deepStrictEqual(Object.keys(list).sort(), ["garut", "kartini", "krt", "subang-barat"]);
+    assert.ok(/^\/api\/loader-scan\/sounds\/Kartini\.mp3\?v=\d+$/.test(list.kartini), list.kartini);
+    assert.strictEqual(list.krt, list.kartini, "alias → same file");
+    assert.ok(list["subang-barat"].includes("Subang%20Barat.wav"));
+    // Browser and server agree on the key of a cabang name.
+    for (const n of ["Kartini", "Kab. Garut", "Subang Barat", " KOTA  Garut "]) assert.strictEqual(SND.branchKey(n), SSRV.branchKey(n), n);
+    assert.deepStrictEqual(SSRV.soundFile(dir, "Kartini.mp3"), { abs: path.join(dir, "Kartini.mp3"), mime: "audio/mpeg" });
+    for (const bad of ["notes.txt", "../package.json", "..\\package.json", "huge.mp3", "aliases.json", ""]) assert.strictEqual(SSRV.soundFile(dir, bad), null, bad);
+    assert.deepStrictEqual(SSRV.listBranchSounds(path.join(dir, "nope")), {}, "missing folder = no recordings");
+  } finally {
+    fs.rmSync ? fs.rmSync(dir, { recursive: true, force: true }) : fs.rmdirSync(dir, { recursive: true });
+  }
+});
+test("routes: GET /sounds + /sounds/:file under the scan_resi.view mount; folder from SCAN_SOUNDS_DIR", () => {
+  const route = fs.readFileSync(path.join(ROOT, "server/routes/loaderScan.js"), "utf8");
+  assert.ok(route.includes('router.get("/sounds", ') && route.includes('router.get("/sounds/:file", '));
+  assert.ok(route.includes("scanSounds.soundFile(config.scanSounds.dir, req.params.file)"), "only listed files are served");
+  const cfg = fs.readFileSync(path.join(ROOT, "server/config.js"), "utf8");
+  assert.ok(cfg.includes("env.SCAN_SOUNDS_DIR") && cfg.includes('path.join(__dirname, "..", "sounds", "cabang")'));
+  assert.ok(fs.existsSync(path.join(ROOT, "sounds/cabang/README.md")), "folder + how-to");
+  const pkg = require("../package.json");
+  assert.strictEqual(pkg.scripts["sounds:check"], "node server/scripts/scan-sounds-check.js");
+  const chk = fs.readFileSync(path.join(ROOT, "server/scripts/scan-sounds-check.js"), "utf8");
+  assert.ok(chk.includes("scanFolder(dir)") && chk.includes("files.get(branchKey(c.name))"), "same matching as the page");
+  // sounds:generate — natural Indonesian neural voice (Ardi), one <branchKey>.mp3 per cabang.
+  assert.strictEqual(pkg.scripts["sounds:generate"], "node server/scripts/scan-sounds-generate.js");
+  const gen = fs.readFileSync(path.join(ROOT, "server/scripts/scan-sounds-generate.js"), "utf8");
+  assert.ok(gen.includes('process.env.SCAN_TTS_VOICE || "id-ID-ArdiNeural"'), "Ardi by default");
+  assert.ok(gen.includes("path.join(dir, `${key}.mp3`)") && gen.includes("if (have && !force)"), "file the page looks for; a person's recording is kept");
+  const { speechText } = require("../server/scripts/scan-sounds-generate");
+  assert.strictEqual(speechText("Kartini"), "Kartini.");
+  assert.strictEqual(speechText("Kota  Garut"), "Garut.");
+  assert.strictEqual(speechText("Subang Barat"), "Subang Barat.");
+  assert.strictEqual(speechText(""), "");
+});
+test("scan page: rejects bad resi in the browser with tet-tot (never sent), says the cabang on every success, mute button", () => {
+  assert.ok(/sound\.setBranchSounds\(branchSounds\.value\)/.test(fs.readFileSync(path.join(ROOT, "src/views/LoaderScanView.vue"), "utf8")), "server list handed to the player");
+  const view = fs.readFileSync(path.join(ROOT, "src/views/LoaderScanView.vue"), "utf8");
+  const enq = view.slice(view.indexOf("function enqueue("), view.indexOf("function update("));
+  assert.ok(enq.includes("resiProblem(resi)") && enq.includes("if (rejected) sound.failure()") && /else queue\.push/.test(enq), "invalid → failure, only valid queued");
+  assert.ok(/playResult\(r\.results\.some\(\(res\) => res\.status === 'invalid'\), chunk\[chunk\.length - 1\]\.cabang\)/.test(view), "server answer → one sound");
+  assert.ok(view.includes("playResult(true, '')"), "send error → tet-tot");
+  assert.ok(view.includes('data-testid="scan-sound-toggle"') && view.includes('inputmode="numeric"'));
+  // Example buttons: hear both sounds without scanning.
+  assert.ok(/function previewFailure\(\): void \{\s*sound\.unlock\(\)\s*sound\.failure\(\)/.test(view), "example tet-tot");
+  assert.ok(/function previewSuccess\(\): void \{\s*sound\.unlock\(\)\s*void sound\.success\(cabangName\.value\)/.test(view), "example cabang voice");
+  assert.ok(view.includes('data-testid="scan-sound-try-fail" @click="previewFailure"') && view.includes('data-testid="scan-sound-try-ok" @click="previewSuccess"'));
+});
+test("i18n: 12-digit messages + sound toggle in both languages", () => {
+  const { setLocale, t } = bundle("src/i18n/index.ts");
+  setLocale("id");
+  assert.strictEqual(t("loaderScan.fbLength", { length: "5" }), "Resi harus tepat 12 digit (terbaca 5 digit) — ditolak, tidak disimpan.");
+  assert.ok(t("loaderScan.fbNotNumber").includes("angka saja") && t("loaderScan.soundOff") === "Suara mati");
+  setLocale("en");
+  assert.ok(t("loaderScan.fbInvalid").includes("exactly 12 digits") && t("loaderScan.soundOn") === "Sound on");
+  setLocale("id");
+  assert.strictEqual(t("loaderScan.soundRecording", { cabang: "Kartini" }), 'Scan sukses memutar rekaman suara "Kartini".');
+  assert.ok(t("loaderScan.soundVoice", { cabang: "Kalijati" }).includes('"Kalijati" — nama cabang diucapkan'));
+  setLocale("en");
+});
+
+(async () => {
+  for (const [name, fn] of asyncTests) {
+    try {
+      await fn();
+      passed++;
+      console.log(`  ok  ${name}`);
+    } catch (err) {
+      failed++;
+      console.log(`  FAIL ${name}\n       ${String(err.message).split("\n").join("\n       ")}`);
+    }
+  }
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

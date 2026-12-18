@@ -46,6 +46,11 @@ export async function getScanOptions(): Promise<ScanOptions> {
   const d = (await axios.get('/api/loader-scan/options')).data
   return { wilayah: d.wilayah, scope: d.scope ?? { mode: 'all' }, today: d.today }
 }
+/** Recorded cabang voices: branchKey → URL (server/loader/scanSounds.js). */
+export async function getBranchSounds(): Promise<Record<string, string>> {
+  const d = (await axios.get('/api/loader-scan/sounds')).data
+  return d && d.sounds && typeof d.sounds === 'object' ? d.sounds : {}
+}
 export async function getScanBatch(ctx: ScanContext): Promise<{ date: string; batch: ScanBatch | null }> {
   return (await axios.get('/api/loader-scan/batch', { params: ctx })).data
 }

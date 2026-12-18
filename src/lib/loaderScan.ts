@@ -73,17 +73,27 @@ export function scanCardVisible(sel: ScanSelection, scope?: ScanScope | null): b
   return sel.wilayahId !== null && sel.kotaId !== null
 }
 
-/** Scanner / paste text → resi (upper case, no spaces), like the server. */
+/** Scanner / paste text → resi (trimmed, upper case, no spaces), like the server. */
 export function splitResi(text: string): string[] {
   return String(text || '')
     .split(/[\s,;]+/)
-    .map((s) => s.toUpperCase())
+    .map((s) => s.trim().toUpperCase())
     .filter(Boolean)
 }
 
-export function isValidResi(resi: string): boolean {
-  return /^[A-Z0-9-]{6,40}$/.test(resi)
+/** A scanned resi is exactly 12 digits (0-9) — same rule as server/loader/scan.js isValidResi. */
+const RESI_LENGTH = 12
+
+/** Why a resi is rejected (null = valid): empty, letters / symbols, or not 12 digits. */
+export type ResiProblem = 'empty' | 'not_number' | 'length'
+export function resiProblem(resi: unknown): ResiProblem | null {
+  const v = typeof resi === 'number' ? String(resi) : typeof resi === 'string' ? resi.trim() : ''
+  if (!v) return 'empty'
+  if (!/^\d+$/.test(v)) return 'not_number'
+  if (v.length !== RESI_LENGTH) return 'length'
+  return null
 }
+
 
 /** YYYY-MM-DD in Asia/Jakarta (UTC+7), the default operational date. */
 export function jakartaToday(now: Date = new Date()): string {

@@ -15,7 +15,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,6 +23,19 @@ const require = createRequire(import.meta.url)
 const XLSX = require('xlsx')
 const { query, pool } = require('../server/db')
 const scan = require('../server/loader/scan')
+const { config } = require('../server/config')
+// Recorded voice of cabang "ZZ Ciamis" (the server reads the same folder on every request);
+// "ZZ Banjar" has none → chime. A real, tiny WAV (0.2 s, 440 Hz).
+const SOUND_FILE = join(config.scanSounds.dir, 'zz-ciamis.wav')
+function wav() {
+  const rate = 8000, n = 1600, data = Buffer.alloc(n * 2)
+  for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate)), i * 2)
+  const h = Buffer.alloc(44)
+  h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVE', 8); h.write('fmt ', 12)
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34)
+  h.write('data', 36); h.writeUInt32LE(data.length, 40)
+  return Buffer.concat([h, data])
+}
 
 const BASE = process.env.BASE_URL || 'http://localhost:3001'
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
@@ -39,9 +52,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const work = mkdtempSync(join(tmpdir(), 'oneops-scan-e2e-'))
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(work, 'profile')}`, '--no-first-run', '--window-size=1400,1100', 'about:blank'], { stdio: 'ignore' })
 
-const TEST_RESI = ['004600000001', '004600000002', '004600000003', '004600000009', 'JP9800000002', 'KR9800000001']
+const TEST_RESI = ['004600000001', '004600000002', '004600000003', '004600000009', '004698000002', '004697000001']
 const key = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 async function cleanup() {
+  rmSync(SOUND_FILE, { force: true })
   const ws = await query('SELECT id FROM master_wilayah WHERE name IN (?, ?)', [W, W2])
   const ids = ws.map((w) => w.id)
   const list = ids.map(() => '?').join(', ')
@@ -55,6 +69,8 @@ async function cleanup() {
   await query(`DELETE FROM loader_processed_resi WHERE resi IN (${TEST_RESI.map(() => '?').join(', ')})`, TEST_RESI)
 }
 async function setup() {
+  mkdirSync(config.scanSounds.dir, { recursive: true })
+  writeFileSync(SOUND_FILE, wav())
   const mk = async (name) => (await query('INSERT INTO master_wilayah (name, name_key) VALUES (?, ?)', [name, key(name)])).insertId
   const kota = (w, k) => query('INSERT INTO master_wilayah_kota (wilayah_id, kota, kota_key) VALUES (?, ?, ?)', [w, k, key(k)])
   const w = await mk(W)
@@ -106,6 +122,32 @@ async function login(username, landed = `location.pathname.startsWith('/ops/')`)
   await waitFor(landed, 'login ' + username)
 }
 
+const SOUND_STUB = `(() => {
+  window.__sounds = []
+  const rec = (x) => window.__sounds.push(x)
+  // Headless Chrome has no speakers: Web Audio, <audio> and speech are recorded instead.
+  class Aud { constructor(src) { this.src = src; this.currentTime = 0 } play() { rec('element:' + this.src); return Promise.resolve() } pause() {} load() {} }
+  Object.defineProperty(window, 'Audio', { value: Aud, configurable: true, writable: true })
+  class Utt { constructor(t) { this.text = t; this.lang = '' } }
+  Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: Utt, configurable: true, writable: true })
+  const voices = [{ lang: 'id-ID', name: 'Robot Lokal', localService: true }, { lang: 'id-ID', name: 'Google Bahasa Indonesia', localService: false }]
+  Object.defineProperty(window, 'speechSynthesis', { value: { speak: (u) => rec('speak:' + u.text + ':' + u.lang + ':' + (u.voice ? u.voice.name : '')), cancel: () => {}, getVoices: () => voices, speaking: false, pending: false }, configurable: true })
+  const node = (x) => Object.assign({ connect(n) { return n }, disconnect() {} }, x)
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {} })
+  class Ctx {
+    constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {} }
+    createOscillator() { let o; const p = { setValueAtTime: (v) => { if (o.f === undefined) o.f = v }, linearRampToValueAtTime() {} }; o = node({ type: '', frequency: p, start() { rec('tone:' + o.type + ':' + o.f) }, stop() {} }); return o }
+    createGain() { return node({ gain: param() }) }
+    decodeAudioData(data) { const bytes = data.byteLength; return Promise.resolve({ bytes, numberOfChannels: 1, length: 4, getChannelData: () => new Float32Array([0.1, -0.1, 0.1, -0.1]) }) }
+    createBufferSource() { const s = node({ buffer: null, start() { rec('recording:' + s.buffer.bytes) }, stop() {} }); return s }
+    createBiquadFilter() { return node({ type: '', frequency: param(), gain: param(), Q: param() }) }
+    createDynamicsCompressor() { return node({ threshold: param(), knee: param(), ratio: param(), attack: param(), release: param() }) }
+    resume() { return Promise.resolve() }
+  }
+  Object.defineProperty(window, 'AudioContext', { value: Ctx, configurable: true, writable: true })
+})()`
+const sounds = () => ev('window.__sounds.slice()')
+
 let passed = 0, failed = 0
 async function test(name, fn) { try { await fn(); passed++; console.log(`  ok    ${name}`) } catch (e) { failed++; console.log(`  FAIL  ${name}\n        ${e.message}`) } }
 const assert = (c, m) => { if (!c) throw new Error(m) }
@@ -119,6 +161,8 @@ async function main() {
   await new Promise((r) => ws.addEventListener('open', r, { once: true }))
   ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { const p = pend.get(d.id); pend.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result) } })
   await send('Page.enable'); await send('Runtime.enable'); await send('DOM.enable'); await send('Network.enable')
+  // Headless Chrome has no speakers: record what the page asks to say / play.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: SOUND_STUB })
   const dl = join(work, 'downloads')
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl })
   console.log(`3PL Loader scan resi browser E2E against ${BASE}\n`)
@@ -174,7 +218,51 @@ async function main() {
     assert((await count('count-total')) === 3 && (await count('count-processed')) === 0, 'total 3, processed 0')
     const [n] = await query(`SELECT COUNT(*) AS n, MIN(DATE_FORMAT(b.op_date, '%Y-%m-%d')) AS d FROM loader_scan_items i JOIN loader_scan_batches b ON b.id = i.batch_id WHERE b.wilayah_name = ?`, [W])
     assert(Number(n.n) === 3 && n.d === TODAY, `in DB: ${n.n} on ${n.d}`)
+    // Every success said "ZZ Ciamis" with its real recording (fetched from the server, levelled, played).
+    const said = await sounds()
+    assert(said.length >= 1 && said.every((x) => x === `recording:${wav().length}`), `success plays the ZZ Ciamis recording: ${said}`)
+    assert((await ev(`document.querySelector('[data-testid="scan-sound-source"]').dataset.source`)) === 'file', 'page says: recording')
+    const url = await ev(`performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/api/loader-scan/sounds/zz-ciamis.wav')) || ''`)
+    assert(url, 'recording fetched from /api/loader-scan/sounds/zz-ciamis.wav')
+    const served = await ev(`fetch(${JSON.stringify(url)}).then(async (r) => r.status + ' ' + r.headers.get('content-type') + ' ' + (await r.arrayBuffer()).byteLength)`)
+    assert(served === `200 audio/wav ${wav().length}`, `served: ${served}`)
     await shot('scanned')
+  })
+
+  await test('12 digits only: short / letters are rejected in the browser with "tet tot" (nothing sent); mute silences it', async () => {
+    await ev('window.__sounds.length = 0')
+    const before = await query(`SELECT COUNT(*) AS n FROM loader_scan_items i JOIN loader_scan_batches b ON b.id = i.batch_id WHERE b.wilayah_name = ?`, [W])
+    await scanner('12345')
+    await waitFor(`(document.querySelector('[data-testid="scan-feedback-item"]')?.dataset.state || '') === 'invalid'`, 'rejected')
+    let fb = await ev(`document.querySelector('[data-testid="scan-feedback-item"]').innerText`)
+    assert(fb.includes('12345') && fb.includes('tepat 12 digit (terbaca 5 digit)'), fb)
+    assert((await sounds()).join() === 'tone:square:988,tone:square:440', `tet tot: ${await sounds()}`)
+    await ev('window.__sounds.length = 0')
+    await scanner('00460000000A')
+    await waitFor(`(document.querySelector('[data-testid="scan-feedback-item"]')?.innerText || '').includes('angka saja')`, 'not a number')
+    assert((await sounds()).join() === 'tone:square:988,tone:square:440', 'tet tot again')
+    await sleep(500)
+    const after = await query(`SELECT COUNT(*) AS n FROM loader_scan_items i JOIN loader_scan_batches b ON b.id = i.batch_id WHERE b.wilayah_name = ?`, [W])
+    assert(Number(after[0].n) === Number(before[0].n) && (await count('count-total')) === 3, 'nothing stored')
+    // Example buttons: tet-tot / the cabang recording, without scanning anything.
+    await ev('window.__sounds.length = 0')
+    await ev(`document.querySelector('[data-testid="scan-sound-try-fail"]').click()`)
+    assert((await sounds()).join() === 'tone:square:988,tone:square:440', `example tet tot: ${await sounds()}`)
+    await ev('window.__sounds.length = 0')
+    await ev(`document.querySelector('[data-testid="scan-sound-try-ok"]').click()`)
+    await waitFor(`window.__sounds.length >= 1`, 'example success')
+    assert((await sounds()).join() === `recording:${wav().length}`, `example success = ZZ Ciamis recording: ${await sounds()}`)
+    assert((await count('count-total')) === 3, 'examples store nothing')
+    // Mute: no sound at all; unmute again.
+    await ev(`document.querySelector('[data-testid="scan-sound-toggle"]').click()`)
+    await waitFor(`document.querySelector('[data-testid="scan-sound-toggle"]').getAttribute('aria-pressed') === 'true' && localStorage.getItem('oneops.loaderScan.muted') === '1'`, 'muted')
+    await ev('window.__sounds.length = 0')
+    await scanner('99')
+    await waitFor(`(document.querySelector('[data-testid="scan-feedback-item"]')?.innerText || '').includes('terbaca 2 digit')`, 'rejected while muted')
+    assert((await sounds()).length === 0, 'muted = silent')
+    assert(!(await exists('scan-sound-try-fail')), 'no example buttons while muted')
+    await ev(`document.querySelector('[data-testid="scan-sound-toggle"]').click()`)
+    await waitFor(`localStorage.getItem('oneops.loaderScan.muted') === '0'`, 'unmuted')
   })
 
   await test('Loader Kodepos processes a template with 2 of them → page shows Sudah diproses after returning', async () => {
@@ -196,7 +284,7 @@ async function main() {
     await waitFor(`(document.querySelector('[data-testid="scan-feedback-item"]')?.innerText || '').includes('sudah diproses di Loader Kodepos')`, 'processed feedback')
     await ev(`document.querySelector('[data-testid="paste-toggle"]').click()`)
     await waitFor(`!!document.querySelector('[data-testid="paste-input"]')`, 'paste box')
-    await ev(`(() => { const el = document.querySelector('[data-testid="paste-input"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'jp9800000002\\nxx'); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await ev(`(() => { const el = document.querySelector('[data-testid="paste-input"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, '004698000002\\nxx'); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
     await ev(`document.querySelector('[data-testid="paste-submit"]').click()`)
     await waitFor(`(document.querySelector('[data-testid="scan-feedback-item"]')?.dataset.state || '') === 'invalid'`, 'invalid answer for "xx"')
     await waitFor(`document.querySelector('[data-testid="count-total"]')?.innerText.trim() === '5'`, 'total 5')
@@ -205,7 +293,7 @@ async function main() {
 
   await test('filter Belum Diproses; finish → banner + scan locked', async () => {
     await ev(`document.querySelector('[data-filter="unprocessed"]').click()`)
-    await waitFor(`[...document.querySelectorAll('[data-testid="scan-row"]')].map((r) => r.dataset.resi).join() === '004600000003,JP9800000002'`, 'unprocessed list')
+    await waitFor(`[...document.querySelectorAll('[data-testid="scan-row"]')].map((r) => r.dataset.resi).join() === '004600000003,004698000002'`, 'unprocessed list')
     await ev(`document.querySelector('[data-filter="processed"]').click()`)
     await waitFor(`document.querySelectorAll('[data-testid="scan-row"]').length === 3`, 'processed list')
     assert((await text()).includes('TEMPLATE 3PL.xlsx'), 'processed template shown')
@@ -233,7 +321,7 @@ async function main() {
   await test('export Excel: Belum Diproses (2 resi) and Sudah Diproses (data from the Loader template, no phone)', async () => {
     await ev(`document.querySelector('[data-testid="scan-export"]').click()`)
     const open = await download(`3PL ${W} ZZ Ciamis ${TODAY} - belum diproses.xlsx`)
-    assert(open.length === 3 && open[1][0] === '004600000003' && open[2][0] === 'JP9800000002', JSON.stringify(open.map((r) => r[0])))
+    assert(open.length === 3 && open[1][0] === '004600000003' && open[2][0] === '004698000002', JSON.stringify(open.map((r) => r[0])))
     await ev(`document.querySelector('[data-filter="processed"]').click()`)
     await waitFor(`document.querySelectorAll('[data-testid="scan-row"]').length === 3`, 'processed list')
     await ev(`document.querySelector('[data-testid="scan-export"]').click()`)
@@ -269,7 +357,7 @@ async function main() {
     assert(!(await exists('scan-delete-processed')), 'bulk button gone (nothing processed)')
     assert((await ev(`document.querySelector('[data-testid="scan-notice"]').innerText`)).includes('dihapus'), 'notice')
     const left = await ev(`[...document.querySelectorAll('[data-testid="scan-row"]')].map((r) => r.dataset.resi).join()`)
-    assert(left === '004600000003,JP9800000002', left)
+    assert(left === '004600000003,004698000002', left)
   })
 
   await test('Account Management: leader hub shows "Wilayah belum diatur"; admin sets wilayah W (all cabang)', async () => {
@@ -299,9 +387,13 @@ async function main() {
     assert(!(await exists('scan-card')), 'card hidden until cabang')
     await choose('[data-testid="scan-cabang"]', 'ZZ Banjar')
     await waitFor(`!!document.querySelector('[data-testid="scan-card"]') && !document.querySelector('[data-testid="scan-input"]').disabled`, 'card shown')
-    await scanner('KR9800000001')
+    assert((await ev(`document.querySelector('[data-testid="scan-sound-source"]').dataset.source`)) === 'speech', 'ZZ Banjar has no recording')
+    await ev('window.__sounds.length = 0')
+    await scanner('004697000001')
     await waitFor(`(document.querySelector('[data-testid="scan-feedback-item"]')?.dataset.state || '') === 'ok'`, 'saved')
-    const [row] = await query(`SELECT b.wilayah_name, b.kota_name FROM loader_scan_items i JOIN loader_scan_batches b ON b.id = i.batch_id WHERE i.resi = 'KR9800000001'`)
+    await waitFor(`window.__sounds.length >= 1`, 'success sound')
+    assert((await sounds()).join() === 'speak:ZZ Banjar:id-ID:Google Bahasa Indonesia', `no recording → the name is still said, by the natural voice: ${await sounds()}`)
+    const [row] = await query(`SELECT b.wilayah_name, b.kota_name FROM loader_scan_items i JOIN loader_scan_batches b ON b.id = i.batch_id WHERE i.resi = '004697000001'`)
     assert(row && row.wilayah_name === W && row.kota_name === 'ZZ Banjar', JSON.stringify(row))
     await shot('leader_hub')
   })
