@@ -1,0 +1,78 @@
+{
+  "banjar.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:55:16.073Z"
+  },
+  "ciamis.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:55:19.552Z"
+  },
+  "garut.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:50:05.618Z"
+  },
+  "jampang.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:54:04.131Z"
+  },
+  "kalijati.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T13:36:49.287Z"
+  },
+  "kartini.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T13:35:57.859Z"
+  },
+  "mangkubumi.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:55:26.352Z"
+  },
+  "nyalindung.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:51:02.822Z"
+  },
+  "pangandaran.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:52:17.698Z"
+  },
+  "parungkuda.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:51:12.061Z"
+  },
+  "pelabuhan.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:54:26.465Z"
+  },
+  "sagaranten.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:55:06.342Z"
+  },
+  "singaparna.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:55:35.457Z"
+  },
+  "sukaraja.mp3": {
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T12:52:43.454Z"
+  },
+  "cipeundeuy.mp3": {
+    "text": "Cipeundeuy.",
+    "voice": "id-ID-ArdiNeural",
+    "rate": "-5%",
+    "at": "2026-12-18T13:46:42.706Z"
+  }
+}

@@ -331,6 +331,49 @@ async function main() {
       }
     });
 
+    await test("Master Data rename of a cabang → the machine-made voice of the old name goes, a person's recording stays", async () => {
+      const { config } = require("../server/config");
+      const md = require("../server/masterData/service");
+      const tts = require("../server/loader/scanSoundsTts");
+      const os = require("os");
+      const keep = { dir: config.scanSounds.dir, tts: { ...config.scanSounds.tts } };
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scan-sounds-rename-"));
+      config.scanSounds.dir = dir;
+      // No network in tests: a python that does not exist → making a new voice is skipped quietly.
+      Object.assign(config.scanSounds.tts, { auto: true, python: "zz-no-such-python" });
+      let kotaId = null;
+      try {
+        kotaId = (await md.create("wilayah-kota", { wilayah_id: String(wId), kota: "ZZ Suara Lama", aliases: "" }, superUser.id)).id;
+        await tts.idle();
+        assert.deepStrictEqual(fs.readdirSync(dir), [], "no edge-tts → nothing made, no error");
+        fs.writeFileSync(path.join(dir, "zz-suara-lama.mp3"), "old machine voice");
+        fs.writeFileSync(path.join(dir, "zz-cabang-a.mp3"), "voice of a cabang still in use");
+        fs.writeFileSync(path.join(dir, "zz-rekaman-orang.mp3"), "a person's recording");
+        fs.writeFileSync(path.join(dir, tts.MANIFEST), JSON.stringify({ "zz-suara-lama.mp3": {}, "zz-cabang-a.mp3": {} }));
+        await md.update("wilayah-kota", kotaId, { wilayah_id: String(wId), kota: "ZZ Suara Baru", aliases: "" }, superUser.id);
+        await tts.idle();
+        assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".mp3")).sort(), ["zz-cabang-a.mp3", "zz-rekaman-orang.mp3"]);
+        assert.deepStrictEqual(Object.keys(tts.readManifest(dir)), ["zz-cabang-a.mp3"]);
+        // Deleted cabang: its machine-made voice goes too.
+        fs.writeFileSync(path.join(dir, "zz-suara-baru.mp3"), "new machine voice");
+        fs.writeFileSync(path.join(dir, tts.MANIFEST), JSON.stringify({ "zz-suara-baru.mp3": {}, "zz-cabang-a.mp3": {} }));
+        await md.remove("wilayah-kota", kotaId);
+        kotaId = null;
+        await tts.idle();
+        assert.ok(!fs.existsSync(path.join(dir, "zz-suara-baru.mp3")) && fs.existsSync(path.join(dir, "zz-cabang-a.mp3")));
+        // SCAN_TTS_AUTO=0 → hooks do nothing.
+        config.scanSounds.tts.auto = false;
+        fs.writeFileSync(path.join(dir, tts.MANIFEST), JSON.stringify({ "zz-rekaman-orang.mp3": {} }));
+        await tts.onCabangRemoved();
+        assert.ok(fs.existsSync(path.join(dir, "zz-rekaman-orang.mp3")), "auto off → untouched");
+      } finally {
+        if (kotaId) await query("DELETE FROM master_wilayah_kota WHERE id = ?", [kotaId]);
+        config.scanSounds.dir = keep.dir;
+        Object.assign(config.scanSounds.tts, keep.tts);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     await test("delete processed: a not-processed resi is never removed; one processed row; then all processed; counts + audit", async () => {
       const items = (await request("GET", `/api/loader-scan/batches/${batchId}/items?status=all`)).json.items;
       const id = (resi) => items.find((i) => i.resi === resi).id;

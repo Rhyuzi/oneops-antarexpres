@@ -14,7 +14,16 @@ npm run sounds:generate         # one mp3 per cabang of Master Data, voice "Ardi
 ```
 
 It makes `<cabang>.mp3` for every cabang that has no file yet (a person's
-recording is kept). Run it again after adding a cabang in Master Data.
+recording is kept).
+
+**Automatic:** when a cabang is added or renamed in Master Data → Kota tiap
+wilayah, the server makes its voice by itself in the background (needs the
+same Python + edge-tts on the server; `SCAN_TTS_AUTO=0` turns it off). The
+machine-made voice of a name no cabang uses any more is removed — e.g.
+"Subang Barat" renamed to "Cipeundeuy": `cipeundeuy.mp3` is made and
+`subang-barat.mp3` goes. Machine-made files are listed in `.generated.json`;
+any other file is a person's recording and is never removed or replaced
+(except `npm run sounds:generate -- --force`).
 `-- --force` re-makes all, `-- --only Kartini,Kalijati` only those. Only the
 cabang names go to the online voice service; the files then play offline.
 Other voice: `SCAN_TTS_VOICE=id-ID-GadisNeural` (female).

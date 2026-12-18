@@ -692,13 +692,42 @@ test("routes: GET /sounds + /sounds/:file under the scan_resi.view mount; folder
   // sounds:generate — natural Indonesian neural voice (Ardi), one <branchKey>.mp3 per cabang.
   assert.strictEqual(pkg.scripts["sounds:generate"], "node server/scripts/scan-sounds-generate.js");
   const gen = fs.readFileSync(path.join(ROOT, "server/scripts/scan-sounds-generate.js"), "utf8");
-  assert.ok(gen.includes('process.env.SCAN_TTS_VOICE || "id-ID-ArdiNeural"'), "Ardi by default");
-  assert.ok(gen.includes("path.join(dir, `${key}.mp3`)") && gen.includes("if (have && !force)"), "file the page looks for; a person's recording is kept");
-  const { speechText } = require("../server/scripts/scan-sounds-generate");
+  assert.ok(gen.includes("tts.pruneGenerated(dir, await tts.usedKeys())") && gen.includes("tts.synthesize(c.name, { dir, force, tts: settings })"));
+  assert.ok(cfg.includes('voice: env.SCAN_TTS_VOICE || "id-ID-ArdiNeural"') && cfg.includes("auto: bool(env.SCAN_TTS_AUTO, true)"), "Ardi by default, auto on");
+  const ttsSrc = fs.readFileSync(path.join(ROOT, "server/loader/scanSoundsTts.js"), "utf8");
+  assert.ok(ttsSrc.includes("const file = `${key}.mp3`") && ttsSrc.includes("if (have && !force) return { status: \"kept\""), "file the page looks for; existing recording kept");
+  // Master Data: new / renamed / deleted cabang → voice hooks.
+  const mdSrc = fs.readFileSync(path.join(ROOT, "server/masterData/service.js"), "utf8");
+  assert.ok(mdSrc.includes('if (e.table === "master_wilayah_kota") scanSoundsTts.onCabangSaved(row.kota);'));
+  assert.ok(mdSrc.includes('if (e.table === "master_wilayah_kota" && row.kota !== current.kota) scanSoundsTts.onCabangSaved(row.kota, current.kota);'));
+  assert.ok(mdSrc.includes('if (e.table === "master_wilayah_kota") scanSoundsTts.onCabangRemoved();'));
+  const { speechText } = require("../server/loader/scanSoundsTts");
   assert.strictEqual(speechText("Kartini"), "Kartini.");
   assert.strictEqual(speechText("Kota  Garut"), "Garut.");
   assert.strictEqual(speechText("Subang Barat"), "Subang Barat.");
   assert.strictEqual(speechText(""), "");
+});
+testAsync("voice files: a person's recording is never pruned; machine-made of an unused name is; existing file kept", async () => {
+  const os = require("os");
+  const T = require("../server/loader/scanSoundsTts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scan-sounds-prune-"));
+  try {
+    for (const f of ["kartini.mp3", "subang-barat.mp3", "orang.mp3"]) fs.writeFileSync(path.join(dir, f), "x");
+    fs.writeFileSync(path.join(dir, T.MANIFEST), JSON.stringify({ "kartini.mp3": {}, "subang-barat.mp3": {}, "gone.mp3": {} }));
+    const removed = T.pruneGenerated(dir, new Set(["kartini", "cipeundeuy"]));
+    assert.deepStrictEqual(removed.sort(), ["gone.mp3", "subang-barat.mp3"]);
+    assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".mp3")).sort(), ["kartini.mp3", "orang.mp3"], "person's recording stays");
+    assert.deepStrictEqual(Object.keys(T.readManifest(dir)), ["kartini.mp3"]);
+    const tts = { python: "zz-no-such-python", voice: "v", rate: "0%", auto: true };
+    assert.deepStrictEqual(await T.synthesize("Kab. Kartini", { dir, tts }), { status: "kept", key: "kartini", file: "kartini.mp3" });
+    assert.strictEqual((await T.synthesize("   ", { dir, tts })).status, "skipped");
+    const failed = await T.synthesize("Cipeundeuy", { dir, tts, tries: 1 });
+    assert.strictEqual(failed.status, "failed");
+    assert.ok(!fs.existsSync(path.join(dir, "cipeundeuy.mp3")) && !fs.existsSync(path.join(dir, "cipeundeuy.mp3.part")), "nothing half-written");
+    assert.strictEqual(await T.available(tts), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 test("scan page: rejects bad resi in the browser with tet-tot (never sent), says the cabang on every success, mute button", () => {
   assert.ok(/sound\.setBranchSounds\(branchSounds\.value\)/.test(fs.readFileSync(path.join(ROOT, "src/views/LoaderScanView.vue"), "utf8")), "server list handed to the player");

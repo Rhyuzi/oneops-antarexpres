@@ -65,6 +65,8 @@ retried.
 | `LOADER_SENDER_PHONE` | `6282121221355` | Result 3PL `NO HANDPHONE PENGIRIM` (digits) |
 | `LOADER_JNE_SERVICE` | `REG` | Result 3PL `SERVICE` |
 | `SCAN_SOUNDS_DIR` | `sounds/cabang` | Scan resi 3PL: folder with the recorded cabang voices (keep it outside the code in production) |
+| `SCAN_TTS_AUTO` | `1` | Make the voice of a cabang added / renamed in Master Data automatically (Python + edge-tts on the server) |
+| `SCAN_TTS_VOICE` | `id-ID-ArdiNeural` | Voice for the cabang names (`id-ID-GadisNeural` = female) |
 
 ## Permissions
 
@@ -427,7 +429,11 @@ have not.
    [sounds/cabang/README.md](../sounds/cabang/README.md); `npm run
    sounds:check` lists the cabang still without one; `npm run sounds:generate`
    makes them with the natural Indonesian neural voice id-ID-ArdiNeural via
-   edge-tts — only cabang names are sent, the mp3 files play offline). The list comes from
+   edge-tts — only cabang names are sent, the mp3 files play offline). A cabang
+   added or renamed in Master Data gets its voice automatically in the
+   background, and the machine-made voice of the old name is removed
+   (`server/loader/scanSoundsTts.js`; files listed in `.generated.json`, a
+   person's recording is never touched; `SCAN_TTS_AUTO=0` turns it off). The list comes from
    `GET /api/loader-scan/sounds`, read from the folder on every request — no
    rebuild or restart. Recordings are decoded with Web Audio and played at one
    loudness (`loudnessGain`: RMS of the spoken part → -14 dBFS, peak-limited)

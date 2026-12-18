@@ -102,6 +102,14 @@ const config = {
   // request — drop a file in, no rebuild / restart. See sounds/cabang/README.md.
   scanSounds: {
     dir: env.SCAN_SOUNDS_DIR ? path.resolve(env.SCAN_SOUNDS_DIR) : path.join(__dirname, "..", "sounds", "cabang"),
+    // Natural Indonesian voice for each cabang (server/loader/scanSoundsTts.js, edge-tts).
+    // auto: a cabang added / renamed in Master Data gets its voice in the background.
+    tts: {
+      voice: env.SCAN_TTS_VOICE || "id-ID-ArdiNeural",
+      rate: env.SCAN_TTS_RATE || "-5%",
+      python: env.SCAN_TTS_PYTHON || "python",
+      auto: bool(env.SCAN_TTS_AUTO, true),
+    },
   },
 
   // --- Bootstrap admin ------------------------------------------------------

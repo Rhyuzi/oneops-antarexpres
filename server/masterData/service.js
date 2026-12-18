@@ -25,6 +25,7 @@ const { query } = require("../db");
 const { readTable } = require("../loader/excel");
 const { keyOf: kecKey, parseMasterWorkbook, upsertReference } = require("../loader/kodepos");
 const { parseDatahub, importHubs, keyOf: hubKey } = require("../loader/hubs");
+const scanSoundsTts = require("../loader/scanSoundsTts");
 
 const DEFAULT_PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 100;
@@ -441,6 +442,8 @@ async function create(name, input, userId) {
     throw mapWriteError(err);
   }
   const row = await getRow(e, res.insertId);
+  // Scan resi 3PL: a new cabang gets its voice in the background (never blocks / fails this).
+  if (e.table === "master_wilayah_kota") scanSoundsTts.onCabangSaved(row.kota);
   return { id: Number(res.insertId), before: null, after: e.snapshot(row), recordKey: e.recordKey(row), row };
 }
 
@@ -462,6 +465,8 @@ async function update(name, id, input, userId) {
     throw mapWriteError(err);
   }
   const row = await getRow(e, id);
+  // Renamed cabang → voice for the new name; the machine-made voice of the old name goes.
+  if (e.table === "master_wilayah_kota" && row.kota !== current.kota) scanSoundsTts.onCabangSaved(row.kota, current.kota);
   return { id: Number(id), before: e.snapshot(current), after: e.snapshot(row), recordKey: e.recordKey(row), row };
 }
 
@@ -482,6 +487,7 @@ async function remove(name, id) {
     }
     throw err;
   }
+  if (e.table === "master_wilayah_kota") scanSoundsTts.onCabangRemoved();
   return { id: Number(id), before: e.snapshot(current), after: null, recordKey: e.recordKey(current) };
 }
 
