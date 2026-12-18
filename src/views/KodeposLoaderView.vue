@@ -15,6 +15,7 @@ import {
   Lock,
   Settings2,
   Wand2,
+  ScanLine,
 } from 'lucide-vue-next'
 import axios from 'axios'
 import LoadingButton from '../components/LoadingButton.vue'
@@ -486,11 +487,16 @@ onUnmounted(() => {
 
 <template>
   <div class="space-y-6">
-    <div>
-      <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
-        <Wand2 :size="22" class="text-indigo-600" /> {{ t('loader.title') }}
-      </h1>
-      <p class="mt-1 text-sm text-slate-500">{{ t('loader.subtitle') }}</p>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
+          <Wand2 :size="22" class="text-indigo-600" /> {{ t('loader.title') }}
+        </h1>
+        <p class="mt-1 text-sm text-slate-500">{{ t('loader.subtitle') }}</p>
+      </div>
+      <router-link v-if="authStore.can('scan_resi.view')" :to="{ name: 'loader-scan' }" class="btn btn-secondary" data-testid="to-loader-scan">
+        <ScanLine :size="16" /> {{ t('nav.loaderScan') }}
+      </router-link>
     </div>
 
     <div class="grid gap-6 xl:grid-cols-3">

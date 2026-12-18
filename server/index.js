@@ -28,6 +28,7 @@ const accountsRouter = require("./routes/accounts");
 const emailAdminRouter = require("./routes/emailAdmin");
 const auditTrailRouter = require("./routes/auditTrail");
 const loaderRouter = require("./routes/loader");
+const loaderScanRouter = require("./routes/loaderScan");
 const masterDataRouter = require("./routes/masterData");
 const incentiveRouter = require("./routes/incentive");
 const employeesRouter = require("./routes/employees");
@@ -43,7 +44,7 @@ app.disable("x-powered-by");
 // so anonymous clients can never make the server parse large bodies.
 const jsonDefault = express.json({ limit: "1mb" });
 // Loader / Master Data mount their own (larger) JSON parser after auth: Excel files travel as base64.
-app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/master-data/") || req.path.startsWith("/api/incentive/") || req.path.startsWith("/api/employees") || req.path.startsWith("/api/public/employee-detail/") ? next() : jsonDefault(req, res, next)));
+app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/loader-scan/") || req.path.startsWith("/api/master-data/") || req.path.startsWith("/api/incentive/") || req.path.startsWith("/api/employees") || req.path.startsWith("/api/public/employee-detail/") ? next() : jsonDefault(req, res, next)));
 
 // The frontend is served same-origin (Vite dev proxy / production static),
 // so permissive CORS is unnecessary — removed from the original proxy.
@@ -112,6 +113,8 @@ app.use("/api/admin/email", auth.requireAuth, requireSuperAdminStrict, emailAdmi
 // Audit Trail: read-only; audit_trail.view (super_admin via canonical bypass).
 app.use("/api/audit-trail", auth.requireAuth, requirePermission("audit_trail.view"), auditTrailRouter);
 // 3PL Loader: loader.view (+ loader.run / loader.recheck per route). Reference data is read-only there.
+// 3PL Loader → Scan resi: scan_resi.view (+ scan_resi.scan / scan_resi.export per route). Target list as base64.
+app.use("/api/loader-scan", auth.requireAuth, requirePermission("scan_resi.view"), express.json({ limit: "15mb" }), loaderScanRouter);
 app.use("/api/loader", auth.requireAuth, requirePermission("loader.view"), express.json({ limit: "30mb" }), loaderRouter);
 // Master Data: loader reference tables CRUD + audit (master_data.view; .manage / .audit per route).
 app.use("/api/master-data", auth.requireAuth, requirePermission("master_data.view"), express.json({ limit: "30mb" }), masterDataRouter);

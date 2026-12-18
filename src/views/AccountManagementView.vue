@@ -8,6 +8,7 @@ import {
   Clock,
   KeyRound,
   Loader2,
+  MapPin,
   Mail,
   MailX,
   Pencil,
@@ -40,7 +41,11 @@ interface Account {
   last_login_at: string | null
   created_at: string | null
   has_pending_invitation: boolean
+  /** Leader Hub wilayah for Scan resi 3PL (migration 028); null = not set. */
+  scan_scope?: { wilayahId: number; wilayahName: string; kotaIds: number[] | null; kotaNames: string[] } | null
 }
+
+interface ScopeWilayahOption { id: number; name: string; cabang: Array<{ id: number; name: string }> }
 
 interface RoleOption {
   id: number
@@ -258,6 +263,58 @@ async function doRoles(target: Account): Promise<void> {
   }
 }
 
+// --- leader hub scan wilayah (Scan resi 3PL) ---------------------------------------------
+const LEADER_HUB = 'leader_hub'
+const scopeTarget = ref<Account | null>(null)
+const scopeOptions = ref<ScopeWilayahOption[]>([])
+const scopeWilayah = ref<number | null>(null)
+const scopeAll = ref(true)
+const scopeKota = ref<number[]>([])
+const scopeError = ref('')
+const scopeCabang = computed(() => scopeOptions.value.find((w) => w.id === scopeWilayah.value)?.cabang ?? [])
+const scopeCanSave = computed(() => scopeWilayah.value !== null && (scopeAll.value || scopeKota.value.length > 0))
+
+function scopeChip(a: Account): string {
+  const s = a.scan_scope
+  if (!s) return t('accounts.scanScopeMissingChip')
+  return s.kotaNames.length ? t('accounts.scanScopeChipCabang', { wilayah: s.wilayahName, cabang: s.kotaNames.join(', ') }) : t('accounts.scanScopeChip', { wilayah: s.wilayahName })
+}
+async function openScope(a: Account): Promise<void> {
+  scopeTarget.value = a
+  scopeError.value = ''
+  scopeWilayah.value = a.scan_scope?.wilayahId ?? null
+  scopeAll.value = !a.scan_scope?.kotaIds?.length
+  scopeKota.value = [...(a.scan_scope?.kotaIds ?? [])]
+  if (!scopeOptions.value.length) {
+    try {
+      scopeOptions.value = (await axios.get('/api/accounts/scan-scope/options')).data.wilayah
+    } catch (err: unknown) {
+      scopeError.value = apiErrorMessage(err, 'accounts.scanScopeFailed')
+    }
+  }
+}
+function onScopeWilayah(e: Event): void {
+  const v = (e.target as HTMLSelectElement).value
+  scopeWilayah.value = v ? Number(v) : null
+  scopeKota.value = []
+  scopeAll.value = true
+}
+function toggleScopeKota(id: number): void {
+  scopeKota.value = scopeKota.value.includes(id) ? scopeKota.value.filter((k) => k !== id) : [...scopeKota.value, id]
+}
+async function saveScope(target: Account, remove = false): Promise<void> {
+  try {
+    await axios.put(`/api/accounts/${target.id}/scan-scope`, remove
+      ? { wilayahId: null }
+      : { wilayahId: scopeWilayah.value, kotaIds: scopeAll.value ? [] : scopeKota.value })
+    notify('success', t(remove ? 'accounts.scanScopeRemoved' : 'accounts.scanScopeSaved'))
+    scopeTarget.value = null
+    await loadAccounts()
+  } catch (err: unknown) {
+    scopeError.value = apiErrorMessage(err, 'accounts.scanScopeFailed')
+  }
+}
+
 async function setStatus(account: Account, status: string): Promise<void> {
   try {
     await axios.patch(`/api/accounts/${account.id}/status`, { status })
@@ -428,6 +485,14 @@ const selfId = computed(() => authStore.state.user?.id)
                   </span>
                   <span v-if="!a.roles.length" class="text-xs text-slate-300">{{ t('common.none') }}</span>
                 </div>
+                <span
+                  v-if="a.roles.includes(LEADER_HUB)"
+                  class="chip mt-1 inline-flex items-center gap-1"
+                  :class="a.scan_scope ? 'bg-indigo-50 text-indigo-700' : 'bg-rose-50 text-rose-700'"
+                  data-testid="account-scan-scope"
+                >
+                  <MapPin :size="11" /> {{ scopeChip(a) }}
+                </span>
               </td>
               <td class="px-4 py-3">
                 <span class="chip" :class="statusMeta(a.status).cls">{{ statusMeta(a.status).label }}</span>
@@ -470,6 +535,16 @@ const selfId = computed(() => authStore.state.user?.id)
                   <template v-else>
                     <button v-if="canEdit" class="btn btn-ghost px-2 py-1 text-xs" :title="t('accounts.editTitle')" :disabled="accountOps.isBusy(a.id)" @click="editTarget = a; editName = a.full_name; editEmail = a.email || ''">
                       <Pencil :size="13" /> {{ t('common.edit') }}
+                    </button>
+                    <button
+                      v-if="canEdit && a.roles.includes(LEADER_HUB) && (a.id !== selfId || isSuper)"
+                      class="btn btn-ghost px-2 py-1 text-xs"
+                      :title="t('accounts.scanScopeTitle')"
+                      data-testid="account-scan-scope-edit"
+                      :disabled="accountOps.isBusy(a.id)"
+                      @click="openScope(a)"
+                    >
+                      <MapPin :size="13" /> {{ t('accounts.scanScope') }}
                     </button>
                     <button v-if="canAssign && a.id !== selfId" class="btn btn-ghost px-2 py-1 text-xs" :title="t('accounts.rolesTitle')" :disabled="accountOps.isBusy(a.id)" @click="rolesTarget = a; rolesDraft = [...a.roles]">
                       <ShieldCheck :size="13" /> {{ t('accounts.roles') }}
@@ -627,6 +702,66 @@ const selfId = computed(() => authStore.state.user?.id)
                 :loading="accountOps.isPending(editTarget.id, 'edit')"
                 :disabled="accountOps.isBusy(editTarget.id)"
                 @click="accountOps.run(editTarget.id, 'edit', () => doEdit(editTarget!))"
+              >
+                {{ t('common.save') }}
+              </LoadingButton>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Leader Hub scan wilayah -->
+    <Teleport to="body">
+      <div v-if="scopeTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" @click.self="scopeTarget = null">
+        <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl" data-testid="scan-scope-dialog">
+          <h3 class="section-title mb-1">{{ t('accounts.scanScopeTitle') }}</h3>
+          <p class="mb-1 text-sm text-slate-500">{{ scopeTarget.full_name }} (@{{ scopeTarget.username }})</p>
+          <p class="mb-4 text-xs text-slate-500">{{ t('accounts.scanScopeIntro') }}</p>
+          <div class="space-y-4">
+            <div>
+              <label class="label" for="scope-wilayah">{{ t('accounts.scanScopeWilayah') }}</label>
+              <select id="scope-wilayah" class="input text-base font-semibold" data-testid="scan-scope-wilayah" :value="scopeWilayah ?? ''" @change="onScopeWilayah">
+                <option value="">{{ t('accounts.scanScopeNone') }}</option>
+                <option v-for="w in scopeOptions" :key="w.id" :value="w.id">{{ w.name }}</option>
+              </select>
+            </div>
+            <div v-if="scopeWilayah !== null">
+              <p class="label">{{ t('accounts.scanScopeCabang') }}</p>
+              <label class="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                <input v-model="scopeAll" type="radio" :value="true" data-testid="scan-scope-all" /> {{ t('accounts.scanScopeAllCabang') }}
+              </label>
+              <label class="mt-1 flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                <input v-model="scopeAll" type="radio" :value="false" data-testid="scan-scope-some" /> {{ t('accounts.scanScopeSomeCabang') }}
+              </label>
+              <div v-if="!scopeAll" class="mt-2 grid max-h-48 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-slate-200 p-2">
+                <label v-for="c in scopeCabang" :key="c.id" class="flex cursor-pointer items-center gap-2 text-sm" :class="scopeKota.includes(c.id) ? 'font-semibold text-indigo-800' : 'text-slate-600'">
+                  <input type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600" :checked="scopeKota.includes(c.id)" :data-kota="c.id" data-testid="scan-scope-kota" @change="toggleScopeKota(c.id)" />
+                  {{ c.name }}
+                </label>
+              </div>
+              <p v-if="!scopeAll && !scopeKota.length" class="mt-1 text-xs text-amber-700">{{ t('accounts.scanScopeChooseCabang') }}</p>
+            </div>
+            <p class="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">{{ t('accounts.scanScopeOnlyLeaderHub') }}</p>
+            <p v-if="scopeError" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" data-testid="scan-scope-error">{{ scopeError }}</p>
+            <div class="flex flex-wrap justify-end gap-3">
+              <LoadingButton
+                v-if="scopeTarget.scan_scope"
+                class="btn btn-ghost mr-auto text-rose-600"
+                :loading="accountOps.isPending(scopeTarget.id, 'scope-remove')"
+                :disabled="accountOps.isBusy(scopeTarget.id)"
+                @click="accountOps.run(scopeTarget.id, 'scope-remove', () => saveScope(scopeTarget!, true))"
+              >
+                {{ t('accounts.scanScopeRemove') }}
+              </LoadingButton>
+              <button class="btn btn-secondary" @click="scopeTarget = null">{{ t('common.cancel') }}</button>
+              <LoadingButton
+                class="btn btn-primary"
+                data-testid="scan-scope-save"
+                :loading-text="t('common.saving')"
+                :loading="accountOps.isPending(scopeTarget.id, 'scope')"
+                :disabled="!scopeCanSave || accountOps.isBusy(scopeTarget.id)"
+                @click="accountOps.run(scopeTarget.id, 'scope', () => saveScope(scopeTarget!))"
               >
                 {{ t('common.save') }}
               </LoadingButton>

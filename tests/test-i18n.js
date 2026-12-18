@@ -109,6 +109,8 @@ test("untranslated (identical) values are only product names / technical terms",
   // Values allowed to be identical in both languages.
   const ALLOWED = new Set([
     "OneOps", "AntarXpress", "OneOps — AntarXpress", "Data Warrior", "—", "Status", "Email",
+    "Scan resi 3PL", "Scan Resi 3PL", "Scan resi", "Scan", "No resi", "Kota_Tujuan", "Wilayah", "Cabang", "Resi", "Status", // 3PL scan terms used as-is
+    "Leader Hub", "Wilayah: {wilayah}", "Wilayah: {wilayah} · {cabang}", // leader hub role + scan wilayah chip
     "Delete Permission", // button name asked for by the business, same in both languages
     "Bearer Token", "X-Permission-Token", "User ID", "AWB", "Total AWB", "Super Admin", "Root",
     "{name}: {status}.", '"{name}": {error}', "User agent", ", ", "Folder", "{count} folder",
@@ -288,7 +290,8 @@ test("Excel parser, rechecker worker, stores and upload messages are recognised"
 });
 
 test("built-in role descriptions: translated only while identical to the migration seed", () => {
-  const sql = fs.readFileSync(path.join(ROOT, "database/migrations/001_create_users_roles.sql"), "utf8");
+  const sql = ["001_create_users_roles.sql", "028_leader_hub_scope.sql"]
+    .map((f) => fs.readFileSync(path.join(ROOT, "database/migrations", f), "utf8")).join("\n");
   for (const [role, text] of Object.entries(en.seedRoles)) {
     assert.ok(sql.includes(`('${role}',`) && sql.includes(`'${text}'`), `seed text drifted for ${role}`);
   }

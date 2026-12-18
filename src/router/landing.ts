@@ -8,6 +8,7 @@ export function landingRouteName(): string {
   if (authStore.can('data_warrior.view')) return 'data-warrior'
   if (authStore.can('number_rechecking.view')) return 'number-rechecking'
   if (authStore.can('loader.view')) return 'kodepos-loader'
+  if (authStore.can('scan_resi.view')) return 'loader-scan'
   if (authStore.can('incentive.view')) return 'incentive'
   if (authStore.can('employee.view')) return 'employees'
   if (authStore.can('master_data.view')) return 'master-data-hubs'

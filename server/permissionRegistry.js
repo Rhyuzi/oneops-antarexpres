@@ -233,6 +233,35 @@ const PERMISSIONS = [
     action: "manage",
     description: "See every user's loader jobs in the loader history (reference data is managed in Master Data)",
   },
+  // --- Scan Resi 3PL: its own module (migration 027), scan per wilayah + cabang.
+  {
+    key: "scan_resi.view",
+    module: "scan_resi",
+    feature: "Open resi scan",
+    action: "view",
+    description: "Open Scan Resi 3PL and see processed / not processed resi per wilayah + cabang",
+  },
+  {
+    key: "scan_resi.scan",
+    module: "scan_resi",
+    feature: "Scan resi",
+    action: "create",
+    description: "Scan or paste resi and finish / reopen the operation",
+  },
+  {
+    key: "scan_resi.export",
+    module: "scan_resi",
+    feature: "Export scanned resi",
+    action: "export",
+    description: "Download the scanned resi as Excel in the TEMPLATE 3PL format",
+  },
+  {
+    key: "scan_resi.delete",
+    module: "scan_resi",
+    feature: "Delete processed resi",
+    action: "delete",
+    description: "Remove scanned resi that are already processed in the Loader Kodepos from the scan list",
+  },
 
   // --- Master Data: loader reference data (gerai/HUB, Kota_Tujuan → wilayah, kodepos)
   // The 3PL Loader only READS these (loader.view); every change happens here.
@@ -358,6 +387,7 @@ const MODULE_LABELS = {
   account_management: "Account Management",
   audit_trail: "Audit Trail",
   loader: "3PL Loader",
+  scan_resi: "Scan Resi 3PL",
   master_data: "Master Data",
   incentive: "Insentif",
   employee: "Data Karyawan",

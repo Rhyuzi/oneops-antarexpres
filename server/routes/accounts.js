@@ -17,6 +17,8 @@ const { config } = require("../config");
 const { requirePermission } = require("../modulePermissions");
 const { invalidateRolesCache } = require("../permissions");
 const { logAudit } = require("../audit");
+const scan = require("../loader/scan");
+const scanScope = require("../loader/scanScope");
 const emailService = require("../emailService");
 const {
   TYPES: TOKEN_TYPES,
@@ -65,6 +67,16 @@ function shapeAccount(row) {
     has_pending_invitation: false, // filled per-request below when relevant
   };
 }
+
+/** scan_scope: the leader hub wilayah (+ cabang) of Scan resi 3PL, or null (migration 028). */
+async function withScanScope(accounts) {
+  if (!accounts.length) return accounts;
+  const scopes = await scanScope.scopesOfAccounts(accounts.map((a) => a.id));
+  for (const a of accounts) a.scan_scope = scopes.get(a.id) || null;
+  return accounts;
+}
+
+const scopeLabel = (v) => (v ? `${v.wilayahName}${v.kotaNames && v.kotaNames.length ? ` (${v.kotaNames.join(", ")})` : ""}` : null);
 
 /** true when the user has a live invitation token (single extra query set). */
 async function withPendingInvitations(accounts) {
@@ -166,9 +178,52 @@ router.get("/", requirePermission("account_management.view"), async (req, res) =
       [...params, pageSize, (page - 1) * pageSize]
     );
 
-    const accounts = await withPendingInvitations(rows.map(shapeAccount));
+    const accounts = await withScanScope(await withPendingInvitations(rows.map(shapeAccount)));
     return res.json({ ok: true, accounts, total: Number(total), page, pageSize });
   } catch (err) {
+    return fail(res, err);
+  }
+});
+
+// ===========================================================================
+// Leader Hub scan scope (Scan resi 3PL, migration 028)
+// ===========================================================================
+
+router.get("/scan-scope/options", requirePermission("account_management.edit"), async (_req, res) => {
+  try {
+    return res.json({ ok: true, wilayah: await scan.loadOptions() });
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+router.put("/:id/scan-scope", requirePermission("account_management.edit"), async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = (await query("SELECT id, username FROM users WHERE id = ?", [id]))[0];
+    if (!existing) return res.status(404).json({ ok: false, message: "Account not found." });
+    // Like roles: nobody widens their own scope.
+    if (id === req.user.id && !req.user.roles.includes("super_admin")) {
+      return res.status(403).json({ ok: false, message: "You cannot change the scan wilayah of your own account." });
+    }
+    const body = req.body || {};
+    const { before, after } = await scanScope.saveScope(id, { wilayahId: body.wilayahId, kotaIds: body.kotaIds }, req.user.id);
+    await logAudit({
+      req,
+      userId: req.user.id,
+      action: "account.scan_scope_updated",
+      entityType: "user",
+      entityId: id,
+      before: before ? { wilayah: before.wilayahName, cabang: before.kotaNames.length ? before.kotaNames : "all" } : null,
+      after: after ? { wilayah: after.wilayahName, cabang: after.kotaNames.length ? after.kotaNames : "all" } : null,
+      metadata: { username: existing.username, scope_from: scopeLabel(before), scope_to: scopeLabel(after) },
+      ip: clientIp(req),
+    });
+    return res.json({ ok: true, scan_scope: after });
+  } catch (err) {
+    if (err && (err.code === "ER_NO_SUCH_TABLE" || err.errno === 1146)) {
+      return res.status(503).json({ ok: false, message: "Leader Hub scope is not installed. Run database/migrations/028_leader_hub_scope.sql." });
+    }
     return fail(res, err);
   }
 });
@@ -178,7 +233,7 @@ router.get("/:id", requirePermission("account_management.view"), async (req, res
     const id = Number(req.params.id);
     const rows = await query(`${ACCOUNT_SELECT} WHERE u.id = ? GROUP BY u.id`, [id]);
     if (!rows.length) return res.status(404).json({ ok: false, message: "Account not found." });
-    const [account] = await withPendingInvitations([shapeAccount(rows[0])]);
+    const [account] = await withScanScope(await withPendingInvitations([shapeAccount(rows[0])]));
     return res.json({ ok: true, account });
   } catch (err) {
     return fail(res, err);

@@ -75,8 +75,19 @@ async function test(name, fn) {
 }
 const auditCount = async (action) => Number((await query("SELECT COUNT(*) AS n FROM storage_audit_logs WHERE action = ?", [action]))[0].n);
 
+// Loader runs mark the template's resi as processed for "Scan resi 3PL"
+// (loader_processed_resi); remove the marks this test run made.
+async function scanMarksSince() {
+  const [{ t }] = await query("SELECT NOW() AS t");
+  const resi = require("../server/loader/scan").templateRowsFromBuffer(fs.readFileSync(TEMPLATE)).map((r) => r.resi);
+  return () => resi.length
+    ? query(`DELETE FROM loader_processed_resi WHERE processed_at >= ? AND resi IN (${resi.map(() => "?").join(", ")})`, [t, ...resi]).catch(() => {})
+    : Promise.resolve();
+}
+
 async function main() {
   console.log(`Live loader tests against ${BASE.origin}\n`);
+  const clearScanMarks = await scanMarksSince();
   const S = await login("superadmin");
   const F = await login("finance");
   assert.ok(S && F, "login failed");
@@ -338,6 +349,7 @@ async function main() {
     assert.strictEqual(r.json.report.phone.invalid.length, 119);
   });
 
+  await clearScanMarks();
   console.log(`\n${passed} passed, ${failed} failed`);
   if (pool) await pool.end();
   process.exit(failed ? 1 : 0);

@@ -33,6 +33,10 @@ const profile = join(work, 'profile')
 
 // Rechecked file built from the template's own resi (local temp only).
 const tpl = XLSX.utils.sheet_to_json(XLSX.readFile(TEMPLATE).Sheets.Sheet1, { defval: '' })
+// Loader runs mark the template's resi processed for Scan resi 3PL; remove the marks this run makes.
+const { query: dbQuery, pool: dbPool } = require('../server/db')
+const TPL_RESI = require('../server/loader/scan').templateRowsFromBuffer(readFileSync(TEMPLATE)).map((r) => r.resi)
+let startedAt = null
 const recWb = XLSX.utils.book_new()
 XLSX.utils.book_append_sheet(recWb, XLSX.utils.aoa_to_sheet([['Resi', 'Penerima', 'No HP Penerima'],
   ...tpl.map((r, i) => [Number(r.Resi), r.Penerima, `0812${String(5000000 + i)}`])]), 'Sheet2')
@@ -115,6 +119,7 @@ async function newTab() {
 }
 
 async function main() {
+  startedAt = (await dbQuery('SELECT NOW() AS t'))[0].t
   let first = ''
   for (let i = 0; i < 50 && !first; i++) { try { first = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).find((t) => t.type === 'page')?.webSocketDebuggerUrl || '' } catch {} if (!first) await sleep(200) }
   await attach(first)
@@ -338,5 +343,9 @@ main().catch((e) => { console.error(e); failed++ }).finally(async () => {
   try { ws?.close() } catch {}
   chrome.kill(); mock.close(); await sleep(600)
   try { rmSync(work, { recursive: true, force: true }) } catch {}
+  try {
+    if (startedAt && TPL_RESI.length) await dbQuery(`DELETE FROM loader_processed_resi WHERE processed_at >= ? AND resi IN (${TPL_RESI.map(() => '?').join(', ')})`, [startedAt, ...TPL_RESI])
+  } catch (e) { console.error('cleanup:', e.message) }
+  await dbPool.end().catch(() => {})
   process.exit(failed ? 1 : 0)
 })

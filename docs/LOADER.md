@@ -73,6 +73,10 @@ retried.
 | `loader.run` | process / download (file mode) |
 | `loader.recheck` | API mode (start / resume / cancel jobs), together with `loader.run` |
 | `loader.manage_settings` | see every user's jobs in the loader history |
+| `scan_resi.view` | **Scan resi 3PL** page: wilayah/cabang pickers, recap (processed / not processed) — module *Scan Resi 3PL* in Access Management |
+| `scan_resi.scan` | scan / paste resi, finish / reopen the operation |
+| `scan_resi.export` | export the scanned resi as Excel (TEMPLATE 3PL format) |
+| `scan_resi.delete` | delete scanned resi that are **already processed** from the scan list |
 | `master_data.view` / `.manage` / `.audit` | read / change / audit the reference data — see [MASTER-DATA.md](MASTER-DATA.md) |
 
 **The 3PL Loader never changes reference data.** All create / edit / delete /
@@ -377,6 +381,92 @@ Audit actions:
   and `loader.reference_imported` actions.
 
 Audit entries hold counts only. No customer data and no tokens.
+
+## Scan resi 3PL (migration 027)
+
+Sidebar → **Scan resi 3PL** (`/ops/kodepos-loader/scan`, also linked from the
+3PL Loader page). Ops scan the parcels that physically arrive; the page then
+shows which of them have **already been run through Loader Kodepos** and which
+have not.
+
+1. **Wilayah → Cabang (step 1, large and bold).** Wilayah = `master_wilayah`,
+   Cabang = its `master_wilayah_kota` rows (e.g. Tasikmalaya → Ciamis). The
+   cabang list only shows the chosen wilayah's cabang; changing the wilayah
+   clears the cabang (a wilayah with one cabang selects it). The **scan card
+   and the recap stay hidden** until wilayah **and** cabang are chosen (a
+   message says what is missing) — and the API refuses every scan / status
+   request without them (400 `WILAYAH_REQUIRED`, `CABANG_REQUIRED`,
+   `CABANG_MISMATCH`, `WILAYAH_UNKNOWN`, `DATE_INVALID`).
+   **Date:** read-only, always today in Asia/Jakarta (moves on by itself after
+   midnight). `POST /scan` ignores any client date and files the scan under
+   the server's today.
+   **Leader Hub** (migration 028): the wilayah is fixed by the account and
+   shown locked; only the cabang is chosen (see
+   [ACCESS-MANAGEMENT.md](ACCESS-MANAGEMENT.md) → Role `leader_hub`). Every
+   route below checks the account's scope (403 `SCOPE_*`).
+2. **Scan.** Barcode scanner (types the resi + Enter) or keyboard; *Paste many
+   resi* takes a whole list. Each resi is saved at once for that wilayah +
+   cabang + date with time and user, and answered per resi: saved — **not
+   processed yet** (or "already processed in Loader Kodepos (time)" when its
+   template was processed earlier), already scanned (time + who), or invalid
+   (letters, digits, "-", 6–40 characters; not saved). The browser sends scans
+   in a queue, in order, so fast scanning loses nothing; a failed send is shown
+   in red ("NOT saved — scan again"). The server is race-free: a resi is saved
+   once per day + cabang even if two operators scan it at the same moment
+   (unique key; a repeat raises `scan_count`).
+3. **Processed = Loader Kodepos.** A scan never marks a resi processed. When
+   Loader Kodepos produces a loader file — file mode (`POST /api/loader/process`)
+   or a finished API-mode job — every resi of that template is written to
+   `loader_processed_resi` (time, user, mode, job, template name, wilayah /
+   kota, and the template row **without** `No HP Pengirim` / `No HP Penerima`).
+   Matching is by resi only, across all days and cabang; processing the same
+   resi again overwrites the mark. Marking is best-effort: it never fails the
+   Loader run. The page refreshes when the operator returns to the tab and
+   every 30 s.
+4. **Recap.** Scanned / Processed / Not processed, with the filters **Semua**,
+   **Sudah Diproses**, **Belum Diproses** and a resi search. The table shows
+   scan time, who scanned, and when / by whom / which template processed it.
+5. **Finish operation.** Locks scanning for that cabang + date, shows a banner
+   "x processed, y NOT processed" and switches to *Belum Diproses*.
+   *Reopen* unlocks it.
+6. **Delete processed resi** (`scan_resi.delete`): a trash button on every
+   *Sudah diproses* row, and *Hapus yang sudah diproses (n)* for all of them in
+   this cabang + date — both with a confirmation. A resi that is **not
+   processed** can never be deleted (no button; the server skips it). Only the
+   scan row goes; the Loader Kodepos mark (`loader_processed_resi`) stays, so
+   scanning that resi again shows it as processed right away.
+7. **Export Excel** (current filter): sheet `Sheet1`, the 41 TEMPLATE 3PL
+   columns in order (`server/loader/scan.js` → `TEMPLATE_HEADERS`; no file is
+   read at runtime). Resi from the scan; the other columns from the row stored
+   when Loader Kodepos processed it (so a not-processed resi only has `Resi`);
+   the phone columns and anything unknown stay empty.
+
+API (`server/routes/loaderScan.js`, mount `/api/loader-scan`, `scan_resi.view`):
+
+| Method | Path | Extra permission |
+|---|---|---|
+| GET | `/options` — wilayah → cabang (narrowed to the leader hub scope), `scope`, `today` | |
+| GET | `/batch?wilayahId&kotaId&date` — that day + counts (`batch: null` when nothing yet) | |
+| POST | `/scan` `{ wilayahId, kotaId, resi: string \| string[] }` (max 500, always today) → `results[]` | `scan_resi.scan` |
+| POST | `/batches/:id/close` / `/reopen` (closed → scans 409 `BATCH_CLOSED`) | `scan_resi.scan` |
+| GET | `/batches/:id/items?status=all\|processed\|unprocessed&q&page&pageSize` | |
+| GET | `/batches/:id/export?status=…` → .xlsx | `scan_resi.export` |
+| POST | `/batches/:id/delete-processed` `{ itemIds?: number[] }` (none = all processed) → `{ deleted, skipped, batch }` | `scan_resi.delete` |
+
+Audit Trail (module 3PL Loader): `loader.scan_recorded` (one row per request,
+counts + up to 20 resi), `loader.scan_closed`, `loader.scan_reopened`,
+`loader.scan_exported`, `loader.scan_items_deleted` (count + up to 20 resi),
+`loader.scan_denied` (outside the leader hub
+scope); `loader.process` and `loader.job_completed` carry
+`scan_resi_processed` (how many of the template's resi had been scanned).
+
+Tables: `loader_scan_batches` (one per wilayah + cabang + date),
+`loader_scan_items` (scans), `loader_processed_resi` (Loader Kodepos marks).
+Rollback: `027_rollback.sql`.
+
+Tests: `tests/test-loader-scan.js` (in `npm test`), `tests/live-loader-scan.test.js`
+(local DB, includes a real `/api/loader/process` run), `tests/e2e-loader-scan.mjs`
+(browser). The loader live tests remove the processed marks they create.
 
 ## Tests
 

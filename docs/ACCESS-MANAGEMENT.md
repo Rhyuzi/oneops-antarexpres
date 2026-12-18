@@ -37,6 +37,10 @@ mirrors the state to hide/disable UI affordances.
 | Data Warrior | `data_warrior.move` | Move files/folders |
 | Data Warrior | `data_warrior.delete` | Delete files/folders |
 | Data Warrior | `data_warrior.manage_permissions` | Configure folder permissions in Data Warrior |
+| Scan Resi 3PL | `scan_resi.view` | Open Scan resi 3PL (menu, page, recap) — needed for every other Scan key (migration 027) |
+| Scan Resi 3PL | `scan_resi.scan` | Scan resi, finish / reopen the operation |
+| Scan Resi 3PL | `scan_resi.export` | Export scanned resi (TEMPLATE 3PL Excel) |
+| Scan Resi 3PL | `scan_resi.delete` | Delete scanned resi that are already processed in the Loader Kodepos |
 | Number Rechecking | `number_rechecking.view` | Open module |
 | Number Rechecking | `number_rechecking.run` | Execute rechecking (API-gated) |
 | Number Rechecking | `number_rechecking.export` | Export results |
@@ -80,6 +84,44 @@ Registry source of truth: `server/permissionRegistry.js` (code) and
 2. **Roles** button on a user opens the assignment editor (multi-select).
 3. Activate/Deactivate accounts; self-deactivation and last-super-admin
    deactivation are blocked server-side.
+
+### Scan Resi 3PL (module `scan_resi`, migration 027)
+
+Its own module in **Access Management → Module permissions** (four keys,
+above), managed like any other module. super_admin has all of them without
+grants. Without `scan_resi.view` the menu entry and the Loader Kodepos link
+are hidden, the route sends the user to their landing page, and every
+`/api/loader-scan/*` call is 403. With view only, the recap is visible but
+the scan input is locked and finish / export / delete are not offered; the
+server checks `scan_resi.scan` / `.export` / `.delete` per route. Changes are
+audited as `role.permissions.update` (granted / revoked). Scan activity
+(`loader.scan_*` audit actions) is listed under the **Scan Resi 3PL** module
+in the Audit Trail. Installs with the earlier `loader.scan_*` keys get their
+grants moved to `scan_resi.*` by 027.
+
+### Role `leader_hub` (migration 028)
+
+Seeded with `scan_resi.view`, `scan_resi.scan`, `scan_resi.export` and
+`scan_resi.delete`
+(change them in Access Management like any role). A leader hub scans resi
+only for the wilayah set on **their account**:
+
+- Account Management → row of a leader hub → **Wilayah scan**: choose the
+  wilayah and either *all cabang* or a ticked subset. Stored in
+  `user_scan_scope` (one row per user; `kota_ids` NULL = all cabang). The
+  row chip shows the wilayah, or "Wilayah not set" in red. Needs
+  `account_management.edit`; nobody but a super_admin changes their own.
+  Audited as `account.scan_scope_updated` (before / after).
+- On Scan resi 3PL the wilayah is fixed (shown with a lock); the leader hub
+  only picks the cabang.
+- The server enforces it on every scan route: other wilayah → 403
+  `SCOPE_WILAYAH`, cabang outside the subset → 403 `SCOPE_CABANG`, no
+  wilayah set → 403 `SCOPE_MISSING` (refused scans audited as
+  `loader.scan_denied`).
+- Databases that ran an early 028 with the role named `koordinator` get it
+  renamed to `leader_hub` by 028 (assignments and wilayah kept).
+- super_admin is never limited; other roles ignore the row; a leader hub
+  acting as another role (Switch Role) is not limited either.
 
 ## Importing the migration (phpMyAdmin)
 

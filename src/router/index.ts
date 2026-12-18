@@ -76,6 +76,12 @@ const routes = [
         meta: { titleKey: 'nav.kodeposLoader', permission: 'loader.view' },
       },
       {
+        path: 'kodepos-loader/scan',
+        name: 'loader-scan',
+        component: () => import('../views/LoaderScanView.vue'),
+        meta: { titleKey: 'nav.loaderScan', permission: 'scan_resi.view' },
+      },
+      {
         path: 'incentive',
         name: 'incentive',
         component: () => import('../views/IncentiveView.vue'),

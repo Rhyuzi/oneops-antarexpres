@@ -335,7 +335,12 @@ async function runJob(job) {
     job.summary = summarize(out.report, recheck);
     job.status = "done";
     await persistJob(job, { final: true });
-    audit(job, "loader.job_completed", { rows: out.report.rows, file: out.filename });
+    // Scan resi 3PL: every resi of this template is now processed.
+    const scanMark = await require("./scan").markProcessed(require("./scan").templateRows(job.table), {
+      userId: job.userId, mode: "api", job: job.publicId, templateName: job.templateName,
+      wilayah: job.sender ? job.sender.wilayah : null, kota: job.sender ? job.sender.kota : null,
+    });
+    audit(job, "loader.job_completed", { rows: out.report.rows, file: out.filename, scan_resi_processed: scanMark.scanned });
   } catch (err) {
     job.status = "failed";
     job.error = { code: err.code || "BUILD_FAILED", message: err.status && err.status < 500 ? err.message : "The loader could not process the files." };

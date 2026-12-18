@@ -120,10 +120,21 @@ async function test(name, fn) {
   catch (err) { failed++; console.log(`  FAIL  ${name}\n        ${err.message}`); }
 }
 
+// Loader runs mark the template's resi as processed for "Scan resi 3PL"
+// (loader_processed_resi); remove the marks this test run made.
+async function scanMarksSince() {
+  const [{ t }] = await query("SELECT NOW() AS t");
+  const resi = require("../server/loader/scan").templateRowsFromBuffer(fs.readFileSync(TEMPLATE)).map((r) => r.resi);
+  return () => resi.length
+    ? query(`DELETE FROM loader_processed_resi WHERE processed_at >= ? AND resi IN (${resi.map(() => "?").join(", ")})`, [t, ...resi]).catch(() => {})
+    : Promise.resolve();
+}
+
 async function main() {
   await new Promise((r) => mockServer.listen(MOCK_PORT, r));
   console.log(`Loader API-mode live tests against ${BASE.origin} (mock SiCepat :${MOCK_PORT})\n`);
 
+  const clearScanMarks = await scanMarksSince();
   const S = await login("superadmin");
   const tplRows = XLSX.utils.sheet_to_json(XLSX.readFile(TEMPLATE).Sheets.Sheet1, { defval: "" });
   const resis = tplRows.map((r) => String(r.Resi));
@@ -318,6 +329,7 @@ async function main() {
     await query("DELETE FROM role_permissions WHERE role_id = ?", [roleId]).catch(() => {});
     await query("DELETE FROM roles WHERE id = ?", [roleId]).catch(() => {});
     mockServer.close();
+    await clearScanMarks();
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

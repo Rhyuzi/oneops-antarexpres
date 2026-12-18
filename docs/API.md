@@ -195,6 +195,14 @@ Sensitive keys (password, hash, token, secret, cookie, session, authorization,
 api key, credential …) are redacted recursively before storage and again on
 read.
 
+## 3PL Loader — Scan resi
+
+`/api/loader-scan/*` (migration 027): see [LOADER.md → Scan resi 3PL](LOADER.md#scan-resi-3pl-migration-027).
+Leader Hub wilayah (migration 028, `account_management.edit`): `GET /api/accounts/scan-scope/options`
+(wilayah → cabang) and `PUT /api/accounts/:id/scan-scope` `{ wilayahId | null, kotaIds?: number[] }`
+(`[]` = all cabang, `null` removes it); accounts carry `scan_scope`. See
+[ACCESS-MANAGEMENT.md](ACCESS-MANAGEMENT.md) → Role `leader_hub`.
+
 ## Number Rechecking
 
 | Method | Path | Auth |

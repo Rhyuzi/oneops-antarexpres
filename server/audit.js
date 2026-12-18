@@ -95,6 +95,7 @@ const MODULE_LABELS = {
   master_data: "Master Data",
   incentive: "Insentif",
   employee: "Data Karyawan",
+  scan_resi: "Scan Resi 3PL",
   system: "System",
   other: "Other",
 };
@@ -119,6 +120,7 @@ const MODULE_RULES = [
   ["storage.*", "data_warrior"],
   ["recheck.*", "number_rechecking"],
   ["loader.*", "loader"],
+  ["loader.scan_*", "scan_resi"], // Scan Resi 3PL (more specific than loader.*)
   ["master_data.*", "master_data"],
   ["incentive.*", "incentive"],
   ["employee.*", "employee"],
@@ -333,6 +335,13 @@ function describe(action, d, entityId) {
     case "loader.kota_mapping_updated": return `Changed the wilayah of Kota_Tujuan "${x.kota || "?"}"`;
     case "loader.kota_mapping_deleted": return `Removed the wilayah mapping of Kota_Tujuan "${x.kota || "?"}"`;
     case "loader.hub_mapping_updated": return `Changed KOTA PENERIMA / NAMA PENGIRIM of hub "${x.hub || "?"}"`;
+    case "loader.scan_recorded": return `Scanned ${x.ok || 0} resi for ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"})${x.duplicate ? `, ${x.duplicate} already scanned` : ""}${x.invalid ? `, ${x.invalid} invalid` : ""}`;
+    case "loader.scan_closed": return `Finished the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"}): ${x.processed || 0} processed, ${x.unprocessed || 0} not processed`;
+    case "loader.scan_reopened": return `Reopened the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"})`;
+    case "loader.scan_items_deleted": return `Deleted ${x.deleted || 0} processed resi from the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"})${x.all ? " — all processed" : ""}`;
+    case "loader.scan_denied": return `Scan refused for ${x.wilayah || "?"} / ${x.cabang || "?"}: outside the account's wilayah scope (${String(x.reason || "?")})`;
+    case "account.scan_scope_updated": return (x.scope_to ? `Set the scan wilayah of ${who} to ${x.scope_to}` : `Removed the scan wilayah of ${who}`).trim();
+    case "loader.scan_exported": return `Exported ${x.rows || 0} scanned resi of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"}, ${x.status || "all"})`;
     case "loader.hubs_imported": return `Imported gerai/HUB master${x.file ? ` "${x.file}"` : ""}`;
     case "master_data.create": return `Master Data: created ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;
     case "master_data.update": return `Master Data: updated ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;

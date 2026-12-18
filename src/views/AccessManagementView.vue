@@ -533,6 +533,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                     ? 'bg-indigo-50 text-indigo-700'
                     : 'text-slate-600 hover:bg-slate-100'
                 "
+                :data-role="role.name"
                 @click="selectedRoleId = role.id"
               >
                 <ShieldCheck :size="16" class="shrink-0" :class="role.is_active ? 'text-indigo-500' : 'text-slate-300'" />
@@ -631,7 +632,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                 {{ t('access.unsavedChanges') }}
               </p>
 
-              <div v-for="mod in modules" :key="mod.module" class="mb-3 overflow-hidden rounded-xl border border-slate-200">
+              <div v-for="mod in modules" :key="mod.module" class="mb-3 overflow-hidden rounded-xl border border-slate-200" :data-module="mod.module">
                 <div class="flex items-center justify-between bg-slate-50 px-4 py-2.5">
                   <button class="flex items-center gap-2 text-sm font-bold text-slate-700" @click="foldersExpandedToggle(mod.module)">
                     <component :is="moduleExpanded(mod.module) ? ChevronDown : ChevronRight" :size="15" />
@@ -657,6 +658,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                       type="checkbox"
                       class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
                       :checked="draftPerms.has(perm.key)"
+                      :data-perm="perm.key"
                       @change="togglePerm(perm.key)"
                     />
                     <div class="min-w-0 flex-1">

@@ -50,6 +50,7 @@ const hubs = require("../loader/hubs");
 const jobs = require("../loader/jobs");
 const wilayahMaster = require("../loader/wilayah");
 const { localeOf } = require("../loader/resiIssues");
+const scan = require("../loader/scan");
 
 const router = express.Router();
 
@@ -163,6 +164,10 @@ router.post("/process", requirePermission("loader.run"), async (req, res) => {
       report: out.report,
       download,
     });
+    // Scan resi 3PL: every resi of this template is now processed.
+    const scanMark = await scan.markProcessed(scan.templateRowsFromBuffer(template.buffer), {
+      userId: req.user.id, mode: "file", job: jobId, templateName: template.name, wilayah: ctx.wilayah.name, kota: ctx.kota.kota,
+    });
 
     await logAudit({
       req,
@@ -174,7 +179,7 @@ router.post("/process", requirePermission("loader.run"), async (req, res) => {
         cust_id_cod: ctx.ids.cod, cust_id_non_cod: ctx.ids.nonCod,
         kota_pengirim: ctx.sender.kotaPengirim, nama_pengirim: ctx.sender.namaPengirim,
       },
-      metadata: { ...auditSummary(out.report), mode: "file", job: jobId },
+      metadata: { ...auditSummary(out.report), mode: "file", job: jobId, scan_resi_processed: scanMark.scanned },
     });
 
     return res.json({ ok: true, report: out.report, download, jobId });
