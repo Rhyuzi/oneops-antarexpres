@@ -339,6 +339,7 @@ function describe(action, d, entityId) {
     case "loader.scan_closed": return `Finished the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"}): ${x.processed || 0} processed, ${x.unprocessed || 0} not processed`;
     case "loader.scan_reopened": return `Reopened the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"})`;
     case "loader.scan_items_deleted": return `Deleted ${x.deleted || 0} processed resi from the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"})${x.all ? " — all processed" : ""}`;
+    case "loader.scan_unprocessed_deleted": return `Deleted ${x.deleted || 0} not processed resi from the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"})${x.all ? " — all not processed" : ""}`;
     case "loader.scan_denied": return `Scan refused for ${x.wilayah || "?"} / ${x.cabang || "?"}: outside the account's wilayah scope (${String(x.reason || "?")})`;
     case "account.scan_scope_updated": return (x.scope_to ? `Set the scan wilayah of ${who} to ${x.scope_to}` : `Removed the scan wilayah of ${who}`).trim();
     case "loader.scan_exported": return `Exported ${x.rows || 0} scanned resi of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"}, ${x.status || "all"})`;

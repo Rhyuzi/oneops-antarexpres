@@ -34,6 +34,7 @@ import {
 import { branchSoundUrl, createScanSound, MUTE_KEY } from '../lib/scanSound'
 import {
   deleteProcessedItems,
+  deleteUnprocessedItems,
   exportScan,
   getBranchSounds,
   getScanBatch,
@@ -52,6 +53,9 @@ const SEL_KEY = 'oneops.loaderScan.selection'
 const canScan = computed(() => authStore.can('scan_resi.scan'))
 const canExport = computed(() => authStore.can('scan_resi.export'))
 const canDelete = computed(() => authStore.can('scan_resi.delete'))
+const canDeleteUnprocessed = computed(() => authStore.can('scan_resi.delete_unprocessed'))
+const showDeleteCol = computed(() => canDelete.value || canDeleteUnprocessed.value)
+const canDeleteItem = (state: string): boolean => (state === 'processed' ? canDelete.value : canDeleteUnprocessed.value)
 
 const options = ref<WilayahScanOption[]>([])
 const optionsError = ref('')
@@ -326,24 +330,27 @@ const exportAction = useAsyncAction(async (): Promise<void> => {
   }
 })
 
-// Delete: only rows that are ALREADY processed (the server checks it again).
-const confirmDeleteAll = ref(false)
+// Delete: processed rows need scan_resi.delete, not processed rows (wrong scans)
+// scan_resi.delete_unprocessed — each endpoint only ever removes its own kind (the server checks it again).
+type DeleteKind = 'processed' | 'unprocessed'
+const confirmDeleteAll = ref<DeleteKind | null>(null)
 const confirmDeleteId = ref<number | null>(null)
-const deleteAction = useAsyncAction(async (itemId?: number): Promise<void> => {
+const deleteAction = useAsyncAction(async (kind: DeleteKind, itemId?: number): Promise<void> => {
   if (!batch.value) return
   try {
-    const r = await deleteProcessedItems(batch.value.id, itemId === undefined ? undefined : [itemId])
+    const ids = itemId === undefined ? undefined : [itemId]
+    const r = kind === 'processed' ? await deleteProcessedItems(batch.value.id, ids) : await deleteUnprocessedItems(batch.value.id, ids)
     batch.value = r.batch
-    confirmDeleteAll.value = false
+    confirmDeleteAll.value = null
     confirmDeleteId.value = null
-    notice.value = { kind: 'success', text: t('loaderScan.deleteDone', { count: formatNumber(r.deleted) }) }
+    notice.value = { kind: 'success', text: t(kind === 'processed' ? 'loaderScan.deleteDone' : 'loaderScan.deleteUnprocessedDone', { count: formatNumber(r.deleted) }) }
     await loadItems()
   } catch (err) {
     notice.value = { kind: 'error', text: apiErrorMessage(err, 'loaderScan.deleteFailed') }
   }
 })
 watch(() => batch.value?.id, () => {
-  confirmDeleteAll.value = false
+  confirmDeleteAll.value = null
   confirmDeleteId.value = null
 })
 
@@ -603,9 +610,18 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
               type="button"
               class="btn btn-secondary text-rose-600"
               data-testid="scan-delete-processed"
-              @click="confirmDeleteAll = true; confirmClose = false"
+              @click="confirmDeleteAll = 'processed'; confirmClose = false"
             >
               <Trash2 :size="16" /> {{ t('loaderScan.deleteProcessed', { count: formatNumber(batch.counts.processed) }) }}
+            </button>
+            <button
+              v-if="canDeleteUnprocessed && batch.counts.unprocessed > 0 && !confirmDeleteAll"
+              type="button"
+              class="btn btn-secondary text-rose-600"
+              data-testid="scan-delete-unprocessed"
+              @click="confirmDeleteAll = 'unprocessed'; confirmClose = false"
+            >
+              <Trash2 :size="16" /> {{ t('loaderScan.deleteUnprocessed', { count: formatNumber(batch.counts.unprocessed) }) }}
             </button>
             <template v-if="canScan">
               <LoadingButton v-if="batch.status === 'closed'" class="btn btn-secondary" :loading="closeAction.pending" data-testid="scan-reopen" @click="closeAction.run(false)">
@@ -626,9 +642,13 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
         </div>
 
         <div v-if="confirmDeleteAll && batch" class="flex flex-wrap items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900" data-testid="scan-delete-confirm">
-          <span class="flex-1">{{ t('loaderScan.deleteConfirm', { count: formatNumber(batch.counts.processed) }) }}</span>
-          <button type="button" class="btn btn-secondary" @click="confirmDeleteAll = false">{{ t('common.cancel') }}</button>
-          <LoadingButton class="btn btn-danger" :loading="deleteAction.pending" data-testid="scan-delete-yes" @click="deleteAction.run()">
+          <span class="flex-1">{{
+            confirmDeleteAll === 'processed'
+              ? t('loaderScan.deleteConfirm', { count: formatNumber(batch.counts.processed) })
+              : t('loaderScan.deleteUnprocessedConfirm', { count: formatNumber(batch.counts.unprocessed) })
+          }}</span>
+          <button type="button" class="btn btn-secondary" @click="confirmDeleteAll = null">{{ t('common.cancel') }}</button>
+          <LoadingButton class="btn btn-danger" :loading="deleteAction.pending" data-testid="scan-delete-yes" @click="confirmDeleteAll && deleteAction.run(confirmDeleteAll)">
             <Trash2 :size="16" /> {{ t('loaderScan.deleteYes') }}
           </LoadingButton>
         </div>
@@ -696,12 +716,12 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
                   <th class="px-3 py-2">{{ t('loaderScan.colScannedAt') }}</th>
                   <th class="px-3 py-2">{{ t('loaderScan.colScannedBy') }}</th>
                   <th class="px-3 py-2">{{ t('loaderScan.colProcessed') }}</th>
-                  <th v-if="canDelete" class="w-px px-3 py-2"><span class="sr-only">{{ t('loaderScan.deleteRow') }}</span></th>
+                  <th v-if="showDeleteCol" class="w-px px-3 py-2"><span class="sr-only">{{ t('loaderScan.deleteRow') }}</span></th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-if="!items.length">
-                  <td :colspan="canDelete ? 6 : 5" class="px-3 py-8 text-center text-slate-400">{{ itemsLoading ? t('common.loading') : t('loaderScan.noRows') }}</td>
+                  <td :colspan="showDeleteCol ? 6 : 5" class="px-3 py-8 text-center text-slate-400">{{ itemsLoading ? t('common.loading') : t('loaderScan.noRows') }}</td>
                 </tr>
                 <tr v-for="it in items" :key="it.id" class="border-t border-slate-100" :data-resi="it.resi" :data-state="it.state" data-testid="scan-row">
                   <td class="px-3 py-2 font-mono">{{ it.resi }}</td>
@@ -720,11 +740,11 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
                     </template>
                     <template v-else>—</template>
                   </td>
-                  <td v-if="canDelete" class="whitespace-nowrap px-3 py-2 text-right">
-                    <template v-if="it.state === 'processed'">
+                  <td v-if="showDeleteCol" class="whitespace-nowrap px-3 py-2 text-right">
+                    <template v-if="canDeleteItem(it.state)">
                       <span v-if="confirmDeleteId === it.id" class="inline-flex items-center gap-1" data-testid="scan-row-delete-confirm">
                         <button type="button" class="btn btn-ghost px-2 py-1 text-xs" @click="confirmDeleteId = null">{{ t('common.cancel') }}</button>
-                        <LoadingButton class="btn btn-danger px-2 py-1 text-xs" :loading="deleteAction.pending" data-testid="scan-row-delete-yes" @click="deleteAction.run(it.id)">
+                        <LoadingButton class="btn btn-danger px-2 py-1 text-xs" :loading="deleteAction.pending" data-testid="scan-row-delete-yes" @click="deleteAction.run(it.state === 'processed' ? 'processed' : 'unprocessed', it.id)">
                           {{ t('loaderScan.deleteRowYes') }}
                         </LoadingButton>
                       </span>
@@ -732,15 +752,15 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
                         v-else
                         type="button"
                         class="btn btn-ghost px-2 py-1 text-rose-600"
-                        :title="t('loaderScan.deleteRow')"
-                        :aria-label="t('loaderScan.deleteRow')"
+                        :title="t(it.state === 'processed' ? 'loaderScan.deleteRow' : 'loaderScan.deleteRowUnprocessed')"
+                        :aria-label="t(it.state === 'processed' ? 'loaderScan.deleteRow' : 'loaderScan.deleteRowUnprocessed')"
                         data-testid="scan-row-delete"
                         @click="confirmDeleteId = it.id"
                       >
                         <Trash2 :size="14" />
                       </button>
                     </template>
-                    <span v-else class="text-xs text-slate-300" :title="t('loaderScan.deleteOnlyProcessed')">—</span>
+                    <span v-else class="text-xs text-slate-300" :title="t(canDelete ? 'loaderScan.deleteOnlyProcessed' : 'loaderScan.deleteOnlyUnprocessed')">—</span>
                   </td>
                 </tr>
               </tbody>

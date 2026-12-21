@@ -15,6 +15,8 @@
  *   POST /batches/:id/delete-processed  scan_resi.delete  { itemIds?: number[] } — remove ALREADY
  *        processed resi from the scan list (all of them when itemIds is left out); never a
  *        resi that is not processed yet
+ *   POST /batches/:id/delete-unprocessed  scan_resi.delete_unprocessed  { itemIds?: number[] } —
+ *        remove resi that are NOT processed yet (wrong scan); never an already processed resi
  *
  * A scanned resi is "not processed" until the Loader Kodepos produces a
  * loader file from a template that contains it (scan.markProcessed, called
@@ -189,6 +191,29 @@ router.post("/batches/:id/delete-processed", requirePermission("scan_resi.delete
       await logAudit({
         req,
         action: "loader.scan_items_deleted",
+        entityType: "loader_scan_batch",
+        entityId: batch.id,
+        metadata: { ...auditCtx(batch), all, deleted: deleted.length, skipped, resi: deleted.slice(0, 20), remaining: counts.total },
+      });
+    }
+    return res.json({ ok: true, deleted: deleted.length, skipped, batch: scan.batchView(batch, counts) });
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+router.post("/batches/:id/delete-unprocessed", requirePermission("scan_resi.delete_unprocessed"), async (req, res) => {
+  try {
+    const batch = await scan.getBatchById(req.params.id);
+    await allowed(req, batch.wilayah_id, batch.kota_id);
+    const body = req.body || {};
+    const all = body.itemIds === undefined || body.itemIds === null;
+    const { deleted, skipped } = await scan.deleteUnprocessedItems(batch.id, all ? null : body.itemIds);
+    const counts = await scan.countsOf(batch.id);
+    if (deleted.length) {
+      await logAudit({
+        req,
+        action: "loader.scan_unprocessed_deleted",
         entityType: "loader_scan_batch",
         entityId: batch.id,
         metadata: { ...auditCtx(batch), all, deleted: deleted.length, skipped, resi: deleted.slice(0, 20), remaining: counts.total },

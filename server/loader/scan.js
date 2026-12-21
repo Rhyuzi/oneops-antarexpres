@@ -441,13 +441,7 @@ async function listItems(batchId, { status = "all", q = "", page = 1, pageSize =
  * `skipped`. Returns { deleted: [resi], skipped }.
  */
 async function deleteProcessedItems(batchId, itemIds = null) {
-  let ids = null;
-  if (itemIds !== null && itemIds !== undefined) {
-    if (!Array.isArray(itemIds)) throw new ScanError("Choose the resi to delete.", "ITEMS_REQUIRED");
-    ids = [...new Set(itemIds.map(idOf).filter(Boolean))];
-    if (!ids.length) throw new ScanError("Choose the resi to delete.", "ITEMS_REQUIRED");
-    if (ids.length > 5000) throw new ScanError("At most 5000 resi per request.", "TOO_MANY_ITEMS");
-  }
+  const ids = deleteIds(itemIds);
   const only = ids ? ` AND i.id IN (${ids.map(() => "?").join(", ")})` : "";
   const rows = await query(
     `SELECT i.id, i.resi FROM loader_scan_items i JOIN loader_processed_resi p ON p.resi = i.resi
@@ -469,8 +463,49 @@ async function deleteProcessedItems(batchId, itemIds = null) {
   return { deleted: rows.map((r) => r.resi), skipped: ids ? ids.length - rows.length : 0 };
 }
 
+/**
+ * Remove scanned resi of a batch that are NOT processed yet in the Loader
+ * Kodepos (wrong scan, wrong cabang, …). itemIds = the rows to remove, or null
+ * for every not-processed row of the batch. Rows that are already processed
+ * (or not in this batch) are never removed: they come back as `skipped`.
+ * Returns { deleted: [resi], skipped }.
+ */
+async function deleteUnprocessedItems(batchId, itemIds = null) {
+  const ids = deleteIds(itemIds);
+  const only = ids ? ` AND i.id IN (${ids.map(() => "?").join(", ")})` : "";
+  const rows = await query(
+    `SELECT i.id, i.resi FROM loader_scan_items i LEFT JOIN loader_processed_resi p ON p.resi = i.resi
+      WHERE i.batch_id = ? AND p.resi IS NULL${only} ORDER BY i.scanned_at, i.id`,
+    [batchId, ...(ids || [])]
+  );
+  if (rows.length) {
+    const del = rows.map((r) => r.id);
+    for (let i = 0; i < del.length; i += 1000) {
+      const chunk = del.slice(i, i + 1000);
+      // Re-checked in the DELETE itself: a row processed in the meantime stays.
+      await query(
+        `DELETE i FROM loader_scan_items i LEFT JOIN loader_processed_resi p ON p.resi = i.resi
+          WHERE i.batch_id = ? AND p.resi IS NULL AND i.id IN (${chunk.map(() => "?").join(", ")})`,
+        [batchId, ...chunk]
+      );
+    }
+  }
+  return { deleted: rows.map((r) => r.resi), skipped: ids ? ids.length - rows.length : 0 };
+}
+
+/** itemIds of a delete request → unique ids, or null (= every matching row). */
+function deleteIds(itemIds) {
+  if (itemIds === null || itemIds === undefined) return null;
+  if (!Array.isArray(itemIds)) throw new ScanError("Choose the resi to delete.", "ITEMS_REQUIRED");
+  const ids = [...new Set(itemIds.map(idOf).filter(Boolean))];
+  if (!ids.length) throw new ScanError("Choose the resi to delete.", "ITEMS_REQUIRED");
+  if (ids.length > 5000) throw new ScanError("At most 5000 resi per request.", "TOO_MANY_ITEMS");
+  return ids;
+}
+
 module.exports = {
   deleteProcessedItems,
+  deleteUnprocessedItems,
   TEMPLATE_HEADERS,
   SHEET_NAME,
   PHONE_COLUMNS,

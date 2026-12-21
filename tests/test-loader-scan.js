@@ -327,10 +327,10 @@ test("i18n: leader hub / read-only date texts in both languages", () => {
 
 // =============================================================================
 section("Scan Resi 3PL in Access Management (module scan_resi)");
-const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete"];
-test("own module 'Scan Resi 3PL' in the registry: view / create / export / delete, nothing left under loader", () => {
+const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed"];
+test("own module 'Scan Resi 3PL' in the registry: view / create / export / delete / delete_unprocessed, nothing left under loader", () => {
   const mine = registry.PERMISSIONS.filter((p) => p.module === "scan_resi");
-  assert.deepStrictEqual(mine.map((p) => [p.key, p.action]), [["scan_resi.view", "view"], ["scan_resi.scan", "create"], ["scan_resi.export", "export"], ["scan_resi.delete", "delete"]]);
+  assert.deepStrictEqual(mine.map((p) => [p.key, p.action]), [["scan_resi.view", "view"], ["scan_resi.scan", "create"], ["scan_resi.export", "export"], ["scan_resi.delete", "delete"], ["scan_resi.delete_unprocessed", "delete"]]);
   assert.strictEqual(registry.MODULE_LABELS.scan_resi, "Scan Resi 3PL");
   assert.ok(!registry.PERMISSIONS.some((p) => /^loader\.scan/.test(p.key)), "old loader.scan_* keys gone");
   for (const k of KEYS) assert.ok(registry.isValidKey(k), k);
@@ -350,6 +350,7 @@ test("backend: mount needs scan_resi.view; every write route its own key", () =>
   assert.ok(/router\.post\(`\/batches\/:id\/\$\{path\}`, requirePermission\("scan_resi\.scan"\)/.test(route), "close / reopen");
   assert.ok(/router\.get\("\/batches\/:id\/export", requirePermission\("scan_resi\.export"\)/.test(route));
   assert.ok(/router\.post\("\/batches\/:id\/delete-processed", requirePermission\("scan_resi\.delete"\)/.test(route));
+  assert.ok(/router\.post\("\/batches\/:id\/delete-unprocessed", requirePermission\("scan_resi\.delete_unprocessed"\)/.test(route));
 });
 test("frontend: route, menu, landing and buttons use the scan_resi keys", () => {
   const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -357,7 +358,7 @@ test("frontend: route, menu, landing and buttons use the scan_resi keys", () => 
   assert.ok(read("src/layouts/OpsLayout.vue").includes("name: 'loader-scan', label: 'nav.loaderScan', icon: ScanLine, permission: 'scan_resi.view'"));
   assert.ok(read("src/router/landing.ts").includes("authStore.can('scan_resi.view')"));
   const view = read("src/views/LoaderScanView.vue");
-  for (const k of ["scan_resi.scan", "scan_resi.export", "scan_resi.delete"]) assert.ok(view.includes(`authStore.can('${k}')`), k);
+  for (const k of ["scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed"]) assert.ok(view.includes(`authStore.can('${k}')`), k);
 });
 test("migration 027: module scan_resi; grants of old loader.scan_* keys moved to scan_resi.*, old keys dropped", () => {
   const sql = fs.readFileSync(path.join(ROOT, "database/migrations/027_loader_scan.sql"), "utf8");
@@ -374,12 +375,13 @@ test("i18n: module + every scan_resi permission labelled in both languages; audi
   for (const loc of ["en", "id"]) {
     setLocale(loc);
     assert.strictEqual(t("permissions.modules.scan_resi"), "Scan Resi 3PL");
-    for (const k of ["view", "scan", "export", "delete"]) {
+    for (const k of ["view", "scan", "export", "delete", "delete_unprocessed"]) {
       assert.ok(hasKey(`permissions.keys.scan_resi.${k}.feature`) && hasKey(`permissions.keys.scan_resi.${k}.description`), `${loc} ${k}`);
     }
   }
   setLocale("id");
   assert.strictEqual(t("permissions.keys.scan_resi.delete.feature"), "Hapus resi yang sudah diproses");
+  assert.strictEqual(t("permissions.keys.scan_resi.delete_unprocessed.feature"), "Hapus resi yang belum diproses");
   setLocale("en");
   const audit = require("../server/audit");
   const moduleOf = audit.moduleOf || audit._moduleOf;
@@ -403,6 +405,24 @@ test("route: POST /batches/:id/delete-processed needs scan_resi.delete + scope; 
   assert.ok(/DELETE i FROM loader_scan_items i JOIN loader_processed_resi p ON p\.resi = i\.resi/.test(fn), "delete only joined (processed) rows");
   assert.ok(!/DELETE FROM loader_processed_resi/.test(fn), "processed marks stay");
 });
+test("route: POST /batches/:id/delete-unprocessed needs scan_resi.delete_unprocessed + scope; SQL only ever removes not processed rows", () => {
+  const route = fs.readFileSync(path.join(ROOT, "server/routes/loaderScan.js"), "utf8");
+  const body = route.slice(route.indexOf('router.post("/batches/:id/delete-unprocessed"'), route.indexOf('router.get("/batches/:id/export"'));
+  assert.ok(body.includes("await allowed(req, batch.wilayah_id, batch.kota_id)") && body.includes('"loader.scan_unprocessed_deleted"'));
+  assert.ok(body.includes("scan.deleteUnprocessedItems("));
+  const src = fs.readFileSync(path.join(ROOT, "server/loader/scan.js"), "utf8");
+  const fn = src.slice(src.indexOf("async function deleteUnprocessedItems"), src.indexOf("function deleteIds"));
+  assert.ok(/DELETE i FROM loader_scan_items i LEFT JOIN loader_processed_resi p ON p\.resi = i\.resi\s+WHERE i\.batch_id = \? AND p\.resi IS NULL/.test(fn), "delete re-checks not processed");
+  assert.ok(/WHERE i\.batch_id = \? AND p\.resi IS NULL/.test(fn.slice(0, fn.indexOf("DELETE"))), "select only not processed");
+  assert.ok(!/DELETE FROM loader_processed_resi/.test(fn));
+});
+test("migration 029: scan_resi.delete_unprocessed in sync with the registry; rollback removes it", () => {
+  const sql = fs.readFileSync(path.join(ROOT, "database/migrations/029_scan_delete_unprocessed.sql"), "utf8");
+  const p = registry.PERMISSIONS.find((x) => x.key === "scan_resi.delete_unprocessed");
+  assert.ok(sql.includes(`('${p.key}', '${p.module}', '${p.feature}', '${p.action}', '${p.description}')`));
+  const rb = fs.readFileSync(path.join(ROOT, "database/migrations/029_rollback.sql"), "utf8");
+  assert.ok(rb.includes("DELETE FROM `permissions` WHERE `permission_key` = 'scan_resi.delete_unprocessed'"));
+});
 test("migration 028: leader_hub gets scan_resi.delete; an old 'koordinator' role is renamed (assignments kept)", () => {
   const sql = fs.readFileSync(path.join(ROOT, "database/migrations/028_leader_hub_scope.sql"), "utf8");
   assert.ok(sql.includes("'scan_resi.export', 'scan_resi.delete')"));
@@ -413,6 +433,8 @@ test("i18n: delete texts in both languages", () => {
   const { setLocale, t } = bundle("src/i18n/index.ts");
   setLocale("id");
   assert.strictEqual(t("loaderScan.deleteProcessed", { count: "3" }), "Hapus yang sudah diproses (3)");
+  assert.strictEqual(t("loaderScan.deleteUnprocessed", { count: "2" }), "Hapus yang belum diproses (2)");
+  assert.ok(t("loaderScan.deleteUnprocessedConfirm", { count: "2" }).includes("sudah diproses tetap ada"));
   assert.ok(t("loaderScan.deleteConfirm", { count: "3" }).includes("belum diproses tetap ada"));
   assert.strictEqual(t("loaderScan.leaderHubBadge"), "Leader Hub");
   setLocale("en");

@@ -120,4 +120,5 @@ npm run build
 
 then import any new `database/migrations/*.sql` via phpMyAdmin and Restart
 (e.g. `027_loader_scan.sql` for Scan resi 3PL, then
-`028_leader_hub_scope.sql` for the leader hub role + wilayah per account).
+`028_leader_hub_scope.sql` for the leader hub role + wilayah per account, then
+`029_scan_delete_unprocessed.sql` for deleting not processed scanned resi).

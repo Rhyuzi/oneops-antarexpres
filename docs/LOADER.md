@@ -80,6 +80,7 @@ retried.
 | `scan_resi.scan` | scan / paste resi, finish / reopen the operation |
 | `scan_resi.export` | export the scanned resi as Excel (TEMPLATE 3PL format) |
 | `scan_resi.delete` | delete scanned resi that are **already processed** from the scan list |
+| `scan_resi.delete_unprocessed` | delete scanned resi that are **not processed yet** (wrong scan) from the scan list (migration 029) |
 | `master_data.view` / `.manage` / `.audit` | read / change / audit the reference data — see [MASTER-DATA.md](MASTER-DATA.md) |
 
 **The 3PL Loader never changes reference data.** All create / edit / delete /
@@ -467,10 +468,15 @@ have not.
    *Reopen* unlocks it.
 6. **Delete processed resi** (`scan_resi.delete`): a trash button on every
    *Sudah diproses* row, and *Hapus yang sudah diproses (n)* for all of them in
-   this cabang + date — both with a confirmation. A resi that is **not
-   processed** can never be deleted (no button; the server skips it). Only the
+   this cabang + date — both with a confirmation. This key never deletes a
+   resi that is **not processed** (the server skips it). Only the
    scan row goes; the Loader Kodepos mark (`loader_processed_resi`) stays, so
    scanning that resi again shows it as processed right away.
+   **Delete not processed resi** (`scan_resi.delete_unprocessed`, migration
+   029) works the same way for wrong scans: a trash button on every *Belum
+   diproses* row and *Hapus yang belum diproses (n)* for all of them, both
+   with a confirmation; an already processed resi is never removed by it.
+   The two keys are independent: a role can have either, both or none.
 7. **Export Excel** (current filter): sheet `Sheet1`, the 41 TEMPLATE 3PL
    columns in order (`server/loader/scan.js` → `TEMPLATE_HEADERS`; no file is
    read at runtime). Resi from the scan; the other columns from the row stored
@@ -488,10 +494,12 @@ API (`server/routes/loaderScan.js`, mount `/api/loader-scan`, `scan_resi.view`):
 | GET | `/batches/:id/items?status=all\|processed\|unprocessed&q&page&pageSize` | |
 | GET | `/batches/:id/export?status=…` → .xlsx | `scan_resi.export` |
 | POST | `/batches/:id/delete-processed` `{ itemIds?: number[] }` (none = all processed) → `{ deleted, skipped, batch }` | `scan_resi.delete` |
+| POST | `/batches/:id/delete-unprocessed` `{ itemIds?: number[] }` (none = all not processed) → `{ deleted, skipped, batch }` | `scan_resi.delete_unprocessed` |
 
 Audit Trail (module 3PL Loader): `loader.scan_recorded` (one row per request,
 counts + up to 20 resi), `loader.scan_closed`, `loader.scan_reopened`,
 `loader.scan_exported`, `loader.scan_items_deleted` (count + up to 20 resi),
+`loader.scan_unprocessed_deleted` (same, for not processed resi),
 `loader.scan_denied` (outside the leader hub
 scope); `loader.process` and `loader.job_completed` carry
 `scan_resi_processed` (how many of the template's resi had been scanned).

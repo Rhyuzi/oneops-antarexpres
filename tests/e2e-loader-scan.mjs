@@ -336,11 +336,11 @@ async function main() {
     await waitFor(`!document.querySelector('[data-testid="scan-input"]').disabled && !document.querySelector('[data-testid="scan-closed-banner"]')`, 'open again')
   })
 
-  await test('delete processed: trash only on processed rows; one row, then "Hapus yang sudah diproses" — unprocessed stay', async () => {
+  await test('delete processed: trash on every row (admin has both delete keys); one row, then "Hapus yang sudah diproses" — unprocessed stay', async () => {
     await ev(`document.querySelector('[data-filter="all"]').click()`)
     await waitFor(`document.querySelectorAll('[data-testid="scan-row"]').length === 5`, 'all rows')
     const withTrash = await ev(`[...document.querySelectorAll('[data-testid="scan-row"]')].filter((r) => r.querySelector('[data-testid="scan-row-delete"]')).map((r) => r.dataset.resi).sort().join()`)
-    assert(withTrash === '004600000001,004600000002,004600000009', `trash on: ${withTrash}`)
+    assert(withTrash === '004600000001,004600000002,004600000003,004600000009,004698000002', `trash on: ${withTrash}`)
     await ev(`document.querySelector('[data-testid="scan-row"][data-resi="004600000001"] [data-testid="scan-row-delete"]').click()`)
     await waitFor(`!!document.querySelector('[data-testid="scan-row-delete-yes"]')`, 'row confirm')
     await ev(`document.querySelector('[data-testid="scan-row-delete-yes"]').click()`)
@@ -358,6 +358,21 @@ async function main() {
     assert((await ev(`document.querySelector('[data-testid="scan-notice"]').innerText`)).includes('dihapus'), 'notice')
     const left = await ev(`[...document.querySelectorAll('[data-testid="scan-row"]')].map((r) => r.dataset.resi).join()`)
     assert(left === '004600000003,004698000002', left)
+  })
+
+  await test('delete not processed: one row, then "Hapus yang belum diproses" — the list ends empty', async () => {
+    assert((await ev(`document.querySelector('[data-testid="scan-delete-unprocessed"]').innerText`)).includes('Hapus yang belum diproses (2)'), 'bulk label')
+    await ev(`document.querySelector('[data-testid="scan-row"][data-resi="004698000002"] [data-testid="scan-row-delete"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="scan-row-delete-yes"]')`, 'row confirm')
+    await ev(`document.querySelector('[data-testid="scan-row-delete-yes"]').click()`)
+    await waitFor(`document.querySelector('[data-testid="count-total"]')?.innerText.trim() === '1' && !document.querySelector('[data-testid="scan-row"][data-resi="004698000002"]')`, 'one deleted')
+    await ev(`document.querySelector('[data-testid="scan-delete-unprocessed"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="scan-delete-confirm"]')`, 'bulk confirm')
+    assert((await ev(`document.querySelector('[data-testid="scan-delete-confirm"]').innerText`)).includes('sudah diproses tetap ada'), 'confirm text')
+    await ev(`document.querySelector('[data-testid="scan-delete-yes"]').click()`)
+    await waitFor(`document.querySelector('[data-testid="count-total"]')?.innerText.trim() === '0'`, 'all not processed deleted')
+    assert(!(await exists('scan-delete-unprocessed')), 'bulk button gone')
+    assert((await ev(`document.querySelector('[data-testid="scan-notice"]').innerText`)).includes('belum diproses dihapus'), 'notice')
   })
 
   await test('Account Management: leader hub shows "Wilayah belum diatur"; admin sets wilayah W (all cabang)', async () => {
@@ -417,11 +432,11 @@ async function main() {
     await waitFor(`!!document.querySelector('[data-testid="scan-counts"]')`, 'recap of the day')
     assert(await ev(`document.querySelector('[data-testid="scan-input"]').disabled`), 'scan input disabled')
     assert((await ev(`document.querySelector('[data-testid="scan-blocked"]').innerText`)).includes('Scan resi'), 'permission message')
-    for (const id of ['scan-export', 'scan-close', 'scan-reopen', 'scan-delete-processed', 'scan-row-delete']) assert(!(await exists(id)), `${id} hidden`)
+    for (const id of ['scan-export', 'scan-close', 'scan-reopen', 'scan-delete-processed', 'scan-delete-unprocessed', 'scan-row-delete']) assert(!(await exists(id)), `${id} hidden`)
     await shot('view-only')
   })
 
-  await test('Access Management: module "Scan Resi 3PL" with its 4 permissions; super admin grants "Scan resi" → that role can scan', async () => {
+  await test('Access Management: module "Scan Resi 3PL" with its 5 permissions; super admin grants "Scan resi" → that role can scan', async () => {
     await login('superadmin')
     await send('Page.navigate', { url: BASE + '/ops/access-management/roles' })
     await waitFor(`!!document.querySelector('[data-role="${ROLE_VIEW}"]')`, 'role list')
@@ -430,9 +445,9 @@ async function main() {
     const title = await ev(`document.querySelector('[data-module="scan_resi"] button').innerText.trim()`)
     assert(title === 'Scan Resi 3PL', `module title: ${title}`)
     if (!(await ev(`!!document.querySelector('[data-perm="scan_resi.view"]')`))) await ev(`document.querySelector('[data-module="scan_resi"] button').click()`)
-    await waitFor(`document.querySelectorAll('[data-module="scan_resi"] [data-perm]').length === 4`, 'four permissions')
+    await waitFor(`document.querySelectorAll('[data-module="scan_resi"] [data-perm]').length === 5`, 'five permissions')
     const state = await ev(`[...document.querySelectorAll('[data-module="scan_resi"] [data-perm]')].map((c) => c.dataset.perm + ':' + c.checked).join()`)
-    assert(state === 'scan_resi.view:true,scan_resi.scan:false,scan_resi.export:false,scan_resi.delete:false', state)
+    assert(state === 'scan_resi.view:true,scan_resi.scan:false,scan_resi.export:false,scan_resi.delete:false,scan_resi.delete_unprocessed:false', state)
     assert((await ev(`document.querySelector('[data-module="scan_resi"]').innerText`)).includes('Hapus resi yang sudah diproses'), 'labels in Indonesian')
     assert(!(await ev(`[...document.querySelectorAll('[data-perm]')].some((c) => c.dataset.perm.startsWith('loader.scan'))`)), 'no old keys under 3PL Loader')
     await ev(`document.querySelector('[data-perm="scan_resi.scan"]').click()`)

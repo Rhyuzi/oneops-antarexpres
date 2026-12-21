@@ -41,6 +41,7 @@ mirrors the state to hide/disable UI affordances.
 | Scan Resi 3PL | `scan_resi.scan` | Scan resi, finish / reopen the operation |
 | Scan Resi 3PL | `scan_resi.export` | Export scanned resi (TEMPLATE 3PL Excel) |
 | Scan Resi 3PL | `scan_resi.delete` | Delete scanned resi that are already processed in the Loader Kodepos |
+| Scan Resi 3PL | `scan_resi.delete_unprocessed` | Delete scanned resi that are not processed yet (wrong scan) — migration 029 |
 | Number Rechecking | `number_rechecking.view` | Open module |
 | Number Rechecking | `number_rechecking.run` | Execute rechecking (API-gated) |
 | Number Rechecking | `number_rechecking.export` | Export results |
@@ -87,13 +88,13 @@ Registry source of truth: `server/permissionRegistry.js` (code) and
 
 ### Scan Resi 3PL (module `scan_resi`, migration 027)
 
-Its own module in **Access Management → Module permissions** (four keys,
+Its own module in **Access Management → Module permissions** (five keys,
 above), managed like any other module. super_admin has all of them without
 grants. Without `scan_resi.view` the menu entry and the Loader Kodepos link
 are hidden, the route sends the user to their landing page, and every
 `/api/loader-scan/*` call is 403. With view only, the recap is visible but
 the scan input is locked and finish / export / delete are not offered; the
-server checks `scan_resi.scan` / `.export` / `.delete` per route. Changes are
+server checks `scan_resi.scan` / `.export` / `.delete` / `.delete_unprocessed` per route. Changes are
 audited as `role.permissions.update` (granted / revoked). Scan activity
 (`loader.scan_*` audit actions) is listed under the **Scan Resi 3PL** module
 in the Audit Trail. Installs with the earlier `loader.scan_*` keys get their

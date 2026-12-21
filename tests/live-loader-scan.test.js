@@ -406,6 +406,32 @@ async function main() {
       assert.deepStrictEqual([again.json.results[0].status, again.json.results[0].processed], ["ok", true]);
     });
 
+    await test("delete not processed: a processed resi is never removed; one row; then all not processed; counts + audit", async () => {
+      // now: R2 (not processed) + R1 (processed, scanned again)
+      const R4 = "992000000004";
+      await request("POST", "/api/loader-scan/scan", { ...ctx, resi: [R4] });
+      const items = (await request("GET", `/api/loader-scan/batches/${batchId}/items?status=all`)).json.items;
+      const id = (resi) => items.find((i) => i.resi === resi).id;
+      for (const bad of [{ itemIds: [] }, { itemIds: "1,2" }]) {
+        const r = await request("POST", `/api/loader-scan/batches/${batchId}/delete-unprocessed`, bad);
+        assert.deepStrictEqual([r.status, r.json.code], [400, "ITEMS_REQUIRED"]);
+      }
+      let r = await request("POST", `/api/loader-scan/batches/${batchId}/delete-unprocessed`, { itemIds: [id(R1)] });
+      assert.deepStrictEqual([r.status, r.json.deleted, r.json.skipped, r.json.batch.counts.total], [200, 0, 1, 3], "processed kept");
+      r = await request("POST", `/api/loader-scan/batches/${batchId}/delete-unprocessed`, { itemIds: [id(R4)] });
+      assert.deepStrictEqual([r.json.deleted, r.json.skipped, r.json.batch.counts.total, r.json.batch.counts.unprocessed], [1, 0, 2, 1]);
+      let a = await lastAudit("loader.scan_unprocessed_deleted");
+      assert.deepStrictEqual([a.details.deleted, a.details.all, a.details.resi, a.details.remaining], [1, false, [R4], 2]);
+      r = await request("POST", `/api/loader-scan/batches/${batchId}/delete-unprocessed`, {});
+      assert.deepStrictEqual([r.json.deleted, r.json.batch.counts], [1, { total: 1, processed: 1, unprocessed: 0, rescanned: 0 }]);
+      a = await lastAudit("loader.scan_unprocessed_deleted");
+      assert.deepStrictEqual([a.details.all, a.details.resi], [true, [R2]]);
+      const left = await query("SELECT resi FROM loader_scan_items WHERE batch_id = ?", [batchId]);
+      assert.deepStrictEqual(left.map((x) => x.resi), [R1]);
+      r = await request("POST", `/api/loader-scan/batches/${batchId}/delete-unprocessed`, {});
+      assert.deepStrictEqual([r.status, r.json.deleted], [200, 0]);
+    });
+
     await test("markProcessed never breaks the loader: bad input → 0, no throw", async () => {
       assert.deepStrictEqual(await scan.markProcessed(null), { marked: 0, scanned: 0 });
       assert.deepStrictEqual(await scan.markProcessed([{ resi: "??" }]), { marked: 0, scanned: 0 });
@@ -505,6 +531,10 @@ async function main() {
       assert.strictEqual((await request("POST", `/api/loader-scan/batches/${batchId}/delete-processed`, {})).status, 403);
       currentUser = { ...viewer, permissions: new Set(["scan_resi.view", "scan_resi.delete"]) };
       assert.strictEqual((await request("POST", `/api/loader-scan/batches/${batchId}/delete-processed`, {})).status, 200);
+      assert.strictEqual((await request("POST", `/api/loader-scan/batches/${batchId}/delete-unprocessed`, {})).status, 403, "delete ≠ delete_unprocessed");
+      currentUser = { ...viewer, permissions: new Set(["scan_resi.view", "scan_resi.delete_unprocessed"]) };
+      assert.strictEqual((await request("POST", `/api/loader-scan/batches/${batchId}/delete-unprocessed`, {})).status, 200);
+      assert.strictEqual((await request("POST", `/api/loader-scan/batches/${batchId}/delete-processed`, {})).status, 403);
       currentUser = { ...viewer, permissions: new Set(["loader.view"]) };
       assert.strictEqual((await request("GET", "/api/loader-scan/options")).status, 403);
     });

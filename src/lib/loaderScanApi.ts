@@ -96,3 +96,7 @@ export async function exportScan(batchId: number, status: ScanStatusFilter): Pro
 export async function deleteProcessedItems(batchId: number, itemIds?: number[]): Promise<{ deleted: number; skipped: number; batch: ScanBatch }> {
   return (await axios.post(`/api/loader-scan/batches/${batchId}/delete-processed`, itemIds ? { itemIds } : {})).data
 }
+/** Remove NOT processed resi (wrong scans) from the scan list (all of them when itemIds is left out). */
+export async function deleteUnprocessedItems(batchId: number, itemIds?: number[]): Promise<{ deleted: number; skipped: number; batch: ScanBatch }> {
+  return (await axios.post(`/api/loader-scan/batches/${batchId}/delete-unprocessed`, itemIds ? { itemIds } : {})).data
+}
