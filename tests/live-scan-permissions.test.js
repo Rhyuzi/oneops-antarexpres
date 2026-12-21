@@ -21,7 +21,7 @@ const { query, pool } = require("../server/db");
 const BASE = new URL(process.env.BASE_URL || `http://localhost:${config.port}`);
 const COOKIE = config.session.cookieName;
 const SUFFIX = Date.now().toString(36);
-const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed", "scan_resi.history"];
+const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed", "scan_resi.history", "scan_resi.history_delete_all"];
 
 function request(method, p, { cookie, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -106,7 +106,7 @@ async function main() {
   };
 
   try {
-    await test("Access Management lists module 'Scan Resi 3PL' with view / scan / export / delete / delete_unprocessed / history (like every module)", async () => {
+    await test("Access Management lists module 'Scan Resi 3PL' with view / scan / export / delete / delete_unprocessed / history / history_delete_all (like every module)", async () => {
       const r = await request("GET", `/api/access-management/roles/${roleId}/permissions`, { cookie: S });
       assert.strictEqual(r.status, 200);
       const mine = r.json.registry.filter((p) => p.module === "scan_resi");
@@ -153,6 +153,21 @@ async function main() {
       const r = await request("GET", `/api/loader-scan/history?dateFrom=${yesterday}&dateTo=${yesterday}`, { cookie: U });
       assert.deepStrictEqual([r.status, typeof r.json.summary.total], [200, "number"]);
       assert.strictEqual((await request("GET", `/api/loader-scan/history/export?dateFrom=${yesterday}`, { cookie: U })).status, 403, "export key needed");
+      // A search that matches nothing: safe on a shared database even if it were allowed.
+      const none = { dateFrom: yesterday, dateTo: yesterday, q: "999999999999" };
+      assert.strictEqual((await request("POST", "/api/loader-scan/history/delete", { cookie: U, body: none })).status, 403, "Hapus semua needs its own key");
+    });
+
+    await test("+ scan_resi.history_delete_all → 'Hapus semua' allowed (no per-kind delete key needed); without history still 403", async () => {
+      const yesterday = new Date(Date.now() + 7 * 3600 * 1000 - 86400000).toISOString().slice(0, 10);
+      const none = { dateFrom: yesterday, dateTo: yesterday, q: "999999999999" };
+      assert.strictEqual((await grant(["scan_resi.view", "scan_resi.history_delete_all"])).status, 200);
+      assert.strictEqual((await request("POST", "/api/loader-scan/history/delete", { cookie: U, body: none })).status, 403, "history key needed too");
+      assert.strictEqual((await grant(["scan_resi.view", "scan_resi.history", "scan_resi.history_delete_all"])).status, 200);
+      const r = await request("POST", "/api/loader-scan/history/delete", { cookie: U, body: none });
+      assert.deepStrictEqual([r.status, r.json.deleted], [200, 0], JSON.stringify(r.json));
+      const p = await probe();
+      assert.deepStrictEqual([p.delete, p.export], [403, 403], "the per-batch delete / export keys are separate");
     });
 
     await test("every scan key → export + delete + history allowed", async () => {

@@ -327,10 +327,10 @@ test("i18n: leader hub / read-only date texts in both languages", () => {
 
 // =============================================================================
 section("Scan Resi 3PL in Access Management (module scan_resi)");
-const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed", "scan_resi.history"];
-test("own module 'Scan Resi 3PL' in the registry: view / create / export / delete / delete_unprocessed / history, nothing left under loader", () => {
+const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed", "scan_resi.history", "scan_resi.history_delete_all"];
+test("own module 'Scan Resi 3PL' in the registry: view / create / export / delete / delete_unprocessed / history / history_delete_all, nothing left under loader", () => {
   const mine = registry.PERMISSIONS.filter((p) => p.module === "scan_resi");
-  assert.deepStrictEqual(mine.map((p) => [p.key, p.action]), [["scan_resi.view", "view"], ["scan_resi.scan", "create"], ["scan_resi.export", "export"], ["scan_resi.delete", "delete"], ["scan_resi.delete_unprocessed", "delete"], ["scan_resi.history", "view"]]);
+  assert.deepStrictEqual(mine.map((p) => [p.key, p.action]), [["scan_resi.view", "view"], ["scan_resi.scan", "create"], ["scan_resi.export", "export"], ["scan_resi.delete", "delete"], ["scan_resi.delete_unprocessed", "delete"], ["scan_resi.history", "view"], ["scan_resi.history_delete_all", "delete"]]);
   assert.strictEqual(registry.MODULE_LABELS.scan_resi, "Scan Resi 3PL");
   assert.ok(!registry.PERMISSIONS.some((p) => /^loader\.scan/.test(p.key)), "old loader.scan_* keys gone");
   for (const k of KEYS) assert.ok(registry.isValidKey(k), k);
@@ -375,7 +375,7 @@ test("i18n: module + every scan_resi permission labelled in both languages; audi
   for (const loc of ["en", "id"]) {
     setLocale(loc);
     assert.strictEqual(t("permissions.modules.scan_resi"), "Scan Resi 3PL");
-    for (const k of ["view", "scan", "export", "delete", "delete_unprocessed", "history"]) {
+    for (const k of ["view", "scan", "export", "delete", "delete_unprocessed", "history", "history_delete_all"]) {
       assert.ok(hasKey(`permissions.keys.scan_resi.${k}.feature`) && hasKey(`permissions.keys.scan_resi.${k}.description`), `${loc} ${k}`);
     }
   }
@@ -512,12 +512,36 @@ test("history page: delete offered per key like the scan page, via the per-batch
   const fn = api.slice(api.indexOf("export async function deleteHistoryItems"));
   assert.ok(fn.includes("deleteProcessedItems(c.batchId, c.itemIds)") && fn.includes("deleteUnprocessedItems(c.batchId, c.itemIds)"));
 });
+test("history 'Hapus semua': POST /history/delete = history + its own key history_delete_all; same filter + scope as the list; audited once", () => {
+  const route = fs.readFileSync(path.join(ROOT, "server/routes/loaderScan.js"), "utf8");
+  const body = route.slice(route.indexOf('router.post("/history/delete"'), route.indexOf("function sendXlsx"));
+  assert.ok(body.startsWith('router.post("/history/delete", requirePermission("scan_resi.history"), requirePermission("scan_resi.history_delete_all")'));
+  assert.ok(body.includes("scan.deleteHistory(req.body || {}, scope, { processed: true, unprocessed: true })") && body.includes('"loader.scan_history_deleted"'));
+  const src = fs.readFileSync(path.join(ROOT, "server/loader/scan.js"), "utf8");
+  const fn = src.slice(src.indexOf("async function deleteHistory"), src.indexOf("function historyFileName"));
+  assert.ok(fn.includes("historyWhere(f, scope, true)"), "same WHERE as the list (scope, dates, wilayah, cabang, status, search)");
+  assert.ok(fn.includes('if (can[kind]) kinds[kind].push(r);') && fn.includes('" AND p.resi IS NULL"'), "kind per key, re-checked in the DELETE");
+  assert.ok(fn.includes("rows.length > HISTORY_EXPORT_MAX"));
+  assert.ok(!/loader_processed_resi\s+WHERE|DELETE FROM loader_processed_resi|DELETE p/.test(fn), "the Loader mark is never deleted");
+  assert.ok(fs.readFileSync(path.join(ROOT, "server/audit.js"), "utf8").includes('case "loader.scan_history_deleted":'), "audit summary");
+  const view = fs.readFileSync(path.join(ROOT, "src/views/LoaderScanHistoryView.vue"), "utf8");
+  assert.ok(view.includes('data-testid="history-delete-all"') && view.includes("await deleteScanHistory(query.value)"), "sends the page's filter");
+  assert.ok(view.includes('v-if="deleteAllCount > 0 && !rangeProblem && !confirmAll && !confirmBulk"'));
+  assert.ok(view.includes("const canDeleteAll = computed(() => authStore.can('scan_resi.history_delete_all'))") && view.includes("(canDeleteAll.value ? total.value : 0)"), "button only with the key");
+  const sql = fs.readFileSync(path.join(ROOT, "database/migrations/031_scan_history_delete_all.sql"), "utf8");
+  const p = registry.PERMISSIONS.find((x) => x.key === "scan_resi.history_delete_all");
+  assert.ok(sql.includes(`('${p.key}', '${p.module}', '${p.feature}', '${p.action}', '${p.description}')`), "migration 031 in sync with the registry");
+  assert.ok(!/role_permissions/.test(sql), "031 grants no role (super admin has it; others via Access Management)");
+  assert.ok(fs.readFileSync(path.join(ROOT, "database/migrations/031_rollback.sql"), "utf8").includes("DELETE FROM `permissions` WHERE `permission_key` = 'scan_resi.history_delete_all'"));
+  const scanView = fs.readFileSync(path.join(ROOT, "src/views/LoaderScanView.vue"), "utf8");
+  assert.ok(!scanView.includes("deleteAll"), "the scan page keeps its own delete buttons");
+});
 test("routes: /history needs scan_resi.history (+ view mount) and uses the caller's scope; export needs history + export, audited", () => {
   const route = fs.readFileSync(path.join(ROOT, "server/routes/loaderScan.js"), "utf8");
   assert.ok(/router\.get\("\/history", requirePermission\("scan_resi\.history"\)/.test(route));
   assert.ok(/router\.get\("\/history\/export", requirePermission\("scan_resi\.history"\), requirePermission\("scan_resi\.export"\)/.test(route));
   const body = route.slice(route.indexOf('router.get("/history"'), route.indexOf("function sendXlsx"));
-  assert.strictEqual((body.match(/scanScope\.scopeOfUser\(req\.user\)/g) || []).length, 2, "both narrowed to the scope");
+  assert.strictEqual((body.match(/scanScope\.scopeOfUser\(req\.user\)/g) || []).length, 3, "list, export and delete-all narrowed to the scope");
   assert.ok(body.includes('"loader.scan_history_exported"') && body.includes("scan.buildExportWorkbook(items)"));
   assert.ok(fs.readFileSync(path.join(ROOT, "server/audit.js"), "utf8").includes('case "loader.scan_history_exported":'), "audit summary");
 });
@@ -553,6 +577,10 @@ test("i18n: history page in both languages; its server errors localized", () => 
   setLocale("id");
   assert.strictEqual(t("loaderScanHistory.deleteSelected", { count: "2" }), "Hapus terpilih (2)");
   assert.ok(t("loaderScanHistory.deleteDoneSkipped", { count: "1", skipped: "1" }).includes("dilewati"));
+  assert.strictEqual(t("loaderScanHistory.deleteAll", { count: "7" }), "Hapus semua (7)");
+  assert.strictEqual(t("permissions.keys.scan_resi.history_delete_all.feature"), "Hapus semua di riwayat scan");
+  assert.ok(t("loaderScanHistory.deleteAllConfirmDay", { count: "7", date: "x" }).includes("SEMUA 7 resi") && t("loaderScanHistory.deleteAllConfirmRange", { count: "7", from: "a", to: "b" }).includes("semua halaman"));
+  assert.strictEqual(localizeMessage("More than 50000 resi match. Narrow the filter."), "Lebih dari 50000 resi cocok. Persempit filternya.");
   setLocale("en");
 });
 

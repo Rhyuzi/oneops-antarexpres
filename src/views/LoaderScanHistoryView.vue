@@ -30,6 +30,7 @@ import {
 import { isScanEvent } from '../lib/scanSync'
 import {
   deleteHistoryItems,
+  deleteScanHistory,
   exportScanHistory,
   getScanHistory,
   getScanOptions,
@@ -199,6 +200,31 @@ const deleteAction = useAsyncAction(async (ids: number[]): Promise<void> => {
   selected.value = []
   await load()
 })
+// "Hapus semua": every resi of the current filter (all pages, not just the ticked rows).
+const confirmAll = ref(false)
+// Its own key (scan_resi.history_delete_all): both kinds of the filter go, so the count is the list total.
+const canDeleteAll = computed(() => authStore.can('scan_resi.history_delete_all'))
+const deleteAllCount = computed(() => (canDeleteAll.value ? total.value : 0))
+const deleteAllAction = useAsyncAction(async (): Promise<void> => {
+  notice.value = null
+  try {
+    const r = await deleteScanHistory(query.value)
+    notice.value = {
+      kind: 'success',
+      text: r.skipped
+        ? t('loaderScanHistory.deleteDoneSkipped', { count: formatNumber(r.deleted), skipped: formatNumber(r.skipped) })
+        : t('loaderScanHistory.deleteDone', { count: formatNumber(r.deleted) }),
+    }
+  } catch (err) {
+    notice.value = { kind: 'error', text: apiErrorMessage(err, 'loaderScan.deleteFailed') }
+  }
+  confirmAll.value = false
+  selected.value = []
+  await load()
+})
+watch(query, () => {
+  confirmAll.value = false
+})
 // Another page / filter → nothing ticked, no open confirmation.
 watch(items, () => {
   const ids = new Set(items.value.map((it) => it.id))
@@ -336,18 +362,39 @@ const dayLabel = (d: string): string => formatDate(`${d}T12:00:00`)
           </h2>
           <div class="flex flex-wrap gap-2">
             <button
-              v-if="showDeleteCol && selected.length && !confirmBulk"
+              v-if="showDeleteCol && selected.length && !confirmBulk && !confirmAll"
               type="button"
               class="btn btn-secondary text-rose-600"
               data-testid="history-delete-selected"
-              @click="confirmBulk = true"
+              @click="confirmBulk = true; confirmAll = false"
             >
               <Trash2 :size="16" /> {{ t('loaderScanHistory.deleteSelected', { count: formatNumber(selected.length) }) }}
+            </button>
+            <button
+              v-if="deleteAllCount > 0 && !rangeProblem && !confirmAll && !confirmBulk"
+              type="button"
+              class="btn btn-secondary text-rose-600"
+              data-testid="history-delete-all"
+              @click="confirmAll = true; confirmBulk = false"
+            >
+              <Trash2 :size="16" /> {{ t('loaderScanHistory.deleteAll', { count: formatNumber(deleteAllCount) }) }}
             </button>
             <LoadingButton v-if="canExport" class="btn btn-secondary" :loading="exportAction.pending" :disabled="!total || !!rangeProblem" data-testid="history-export" @click="exportAction.run()">
               <Download :size="16" /> {{ t('loaderScanHistory.export', { count: formatNumber(total) }) }}
             </LoadingButton>
           </div>
+        </div>
+
+        <div v-if="confirmAll && deleteAllCount > 0" class="flex flex-wrap items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900" data-testid="history-delete-all-confirm">
+          <span class="flex-1">{{
+            dateFrom === dateTo
+              ? t('loaderScanHistory.deleteAllConfirmDay', { count: formatNumber(deleteAllCount), date: dayLabel(dateFrom) })
+              : t('loaderScanHistory.deleteAllConfirmRange', { count: formatNumber(deleteAllCount), from: dayLabel(dateFrom), to: dayLabel(dateTo) })
+          }}</span>
+          <button type="button" class="btn btn-secondary" @click="confirmAll = false">{{ t('common.cancel') }}</button>
+          <LoadingButton class="btn btn-danger" :loading="deleteAllAction.pending" data-testid="history-delete-all-yes" @click="deleteAllAction.run()">
+            <Trash2 :size="16" /> {{ t('loaderScanHistory.deleteAllYes') }}
+          </LoadingButton>
         </div>
 
         <div v-if="confirmBulk && selected.length" class="flex flex-wrap items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900" data-testid="history-delete-confirm">

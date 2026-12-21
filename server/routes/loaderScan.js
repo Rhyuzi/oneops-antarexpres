@@ -21,6 +21,9 @@
  *        every scan of a date range (past days too, at most 92 days), newest first, with a
  *        summary; status all|processed|unprocessed|rescanned; narrowed to the caller's scope
  *   GET  /history/export?…   scan_resi.history + scan_resi.export → .xlsx (TEMPLATE 3PL)
+ *   POST /history/delete  scan_resi.history + scan_resi.history_delete_all (migration 031)
+ *        { dateFrom, dateTo, wilayahId, kotaId, status, q } — "Hapus semua": every resi that
+ *        matches the history filter (all pages, processed and not processed), in the caller's scope
  *
  * A scanned resi is "not processed" until the Loader Kodepos produces a
  * loader file from a template that contains it (scan.markProcessed, called
@@ -267,6 +270,42 @@ router.get("/history/export", requirePermission("scan_resi.history"), requirePer
       },
     });
     return sendXlsx(res, buffer, filename);
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+// "Hapus semua" has its own key: it removes both kinds, so the per-kind delete keys are not needed.
+router.post("/history/delete", requirePermission("scan_resi.history"), requirePermission("scan_resi.history_delete_all"), async (req, res) => {
+  try {
+    const scope = await scanScope.scopeOfUser(req.user);
+    const r = await scan.deleteHistory(req.body || {}, scope, { processed: true, unprocessed: true });
+    const f = r.filter;
+    if (r.deleted) {
+      const names = {};
+      if (f.wilayahId) names.wilayah = ((await query("SELECT name FROM master_wilayah WHERE id = ?", [f.wilayahId]))[0] || {}).name;
+      if (f.kotaId) names.cabang = ((await query("SELECT kota FROM master_wilayah_kota WHERE id = ?", [f.kotaId]))[0] || {}).kota;
+      await logAudit({
+        req,
+        action: "loader.scan_history_deleted",
+        entityType: "loader_scan_batch",
+        metadata: {
+          date_from: f.dateFrom,
+          date_to: f.dateTo,
+          wilayah: names.wilayah || null,
+          cabang: names.cabang || null,
+          status: f.status,
+          q: f.q || null,
+          deleted: r.deleted,
+          processed: r.processed,
+          unprocessed: r.unprocessed,
+          skipped: r.skipped,
+          batches: r.batches,
+          resi: r.resi,
+        },
+      });
+    }
+    return res.json({ ok: true, deleted: r.deleted, processed: r.processed, unprocessed: r.unprocessed, skipped: r.skipped, batches: r.batches });
   } catch (err) {
     return fail(res, err);
   }

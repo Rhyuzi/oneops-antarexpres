@@ -106,14 +106,14 @@ const shape = (sections) => sections.map((s) => [s.key, s.items.map((i) => i.nam
     ]);
     assert.deepStrictEqual(s.map((x) => x.label), [null, "nav.groupOperations", "nav.groupHrFinance", "nav.masterData", "nav.accessManagement"]);
   });
-  await test("every module of the old sidebar (git HEAD) is still there exactly once, plus Riwayat scan resi", async () => {
+  await test("every module of the old sidebar (commit 0525da9, before the regrouping) is still there exactly once, plus Riwayat scan resi", async () => {
     const names = nav.NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.name));
     assert.strictEqual(new Set(names).size, names.length, "no item doubled");
     let old;
     try {
-      old = require("child_process").execSync("git show HEAD:src/layouts/OpsLayout.vue", { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      old = require("child_process").execSync("git show 0525da9:src/layouts/OpsLayout.vue", { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     } catch (_) {
-      old = null; // not a git checkout (deploy copy): the count below still guards it
+      old = null; // not a git checkout / shallow clone (deploy copy): the count below still guards it
     }
     if (old) {
       const before = [...old.matchAll(/name: '([a-z-]+)', label: 'nav\./g)].map((m) => m[1]);

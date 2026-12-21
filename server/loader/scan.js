@@ -645,6 +645,68 @@ async function listHistory(input, scope, { all = false, today } = {}) {
   };
 }
 
+/**
+ * "Hapus semua" of the history: remove EVERY scanned resi that matches the
+ * filter (all pages, any day / cabang of the range), narrowed to the
+ * caller's scope. can = { processed, unprocessed } (scan_resi.delete /
+ * scan_resi.delete_unprocessed): a row of a kind the caller may not delete
+ * stays and is counted as `skipped`. The kind is checked again in the
+ * DELETE itself, so a row processed in the meantime is never removed by
+ * the wrong key. The Loader Kodepos mark (loader_processed_resi) stays.
+ * Returns { filter, deleted, processed, unprocessed, skipped, batches, resi }.
+ */
+async function deleteHistory(input, scope, can, { today } = {}) {
+  const f = historyFilter(input, today);
+  if (!can || (!can.processed && !can.unprocessed)) {
+    throw new ScanError("You do not have permission to perform this action.", "FORBIDDEN", 403);
+  }
+  const w = historyWhere(f, scope, true);
+  const rows = await query(
+    `SELECT i.id, i.resi, i.batch_id, (p.resi IS NOT NULL) AS processed ${HISTORY_FROM}
+      WHERE ${w.where} ORDER BY b.op_date DESC, i.scanned_at DESC, i.id DESC`,
+    w.params
+  );
+  if (rows.length > HISTORY_EXPORT_MAX) {
+    throw new ScanError(`More than ${HISTORY_EXPORT_MAX} resi match. Narrow the filter.`, "TOO_MANY_ROWS");
+  }
+  const kinds = { processed: [], unprocessed: [] };
+  let skipped = 0;
+  for (const r of rows) {
+    const kind = Number(r.processed) ? "processed" : "unprocessed";
+    if (can[kind]) kinds[kind].push(r);
+    else skipped++;
+  }
+  const done = { processed: 0, unprocessed: 0 };
+  const batches = new Set();
+  const resi = [];
+  for (const kind of ["processed", "unprocessed"]) {
+    const list = kinds[kind];
+    const join = kind === "processed" ? "JOIN loader_processed_resi p ON p.resi = i.resi" : "LEFT JOIN loader_processed_resi p ON p.resi = i.resi";
+    const still = kind === "processed" ? "" : " AND p.resi IS NULL";
+    for (let i = 0; i < list.length; i += 1000) {
+      const chunk = list.slice(i, i + 1000);
+      const r = await query(
+        `DELETE i FROM loader_scan_items i ${join} WHERE i.id IN (${chunk.map(() => "?").join(", ")})${still}`,
+        chunk.map((x) => x.id)
+      );
+      const n = r && typeof r.affectedRows === "number" ? r.affectedRows : chunk.length;
+      done[kind] += n;
+      skipped += chunk.length - n;
+      for (const x of chunk) batches.add(Number(x.batch_id));
+      if (resi.length < 20) resi.push(...chunk.slice(0, 20 - resi.length).map((x) => x.resi));
+    }
+  }
+  return {
+    filter: f,
+    deleted: done.processed + done.unprocessed,
+    processed: done.processed,
+    unprocessed: done.unprocessed,
+    skipped,
+    batches: batches.size,
+    resi,
+  };
+}
+
 /** "3PL Riwayat 2026-12-01 sd 2026-12-20 Tasikmalaya Ciamis - belum diproses.xlsx" */
 function historyFileName(f, names = {}) {
   const clean = (s) => String(s || "").replace(/[\\/:*?"<>|\r\n]+/g, " ").trim();
@@ -662,6 +724,7 @@ module.exports = {
   scopeConditions,
   listHistory,
   historyFileName,
+  deleteHistory,
   deleteProcessedItems,
   deleteUnprocessedItems,
   TEMPLATE_HEADERS,

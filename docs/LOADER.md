@@ -82,6 +82,7 @@ retried.
 | `scan_resi.delete` | delete scanned resi that are **already processed** from the scan list |
 | `scan_resi.delete_unprocessed` | delete scanned resi that are **not processed yet** (wrong scan) from the scan list (migration 029) |
 | `scan_resi.history` | **Riwayat scan resi**: scans of past dates for the operational recap (migration 030; not for leader hub by default) |
+| `scan_resi.history_delete_all` | *Hapus semua* in Riwayat scan resi: every resi of the filter, all pages, both kinds (migration 031; no role by default) |
 | `master_data.view` / `.manage` / `.audit` | read / change / audit the reference data — see [MASTER-DATA.md](MASTER-DATA.md) |
 
 **The 3PL Loader never changes reference data.** All create / edit / delete /
@@ -507,6 +508,14 @@ have not.
    the leader hub scope (403 outside it) and the audit rows
    (`loader.scan_items_deleted` / `loader.scan_unprocessed_deleted`) are the
    same; a row whose state changed in the meantime is skipped and reported.
+   **Hapus semua (n)** removes every resi of the current filter — dates,
+   wilayah, cabang, status tab and search, **all pages**, not only the ticked
+   rows — after one confirmation (`POST /history/delete`, at most 50 000
+   rows). It has its own key, `scan_resi.history_delete_all` (migration 031,
+   no role by default), next to `scan_resi.history`; it removes processed and
+   not processed resi alike (the per-kind delete keys are not needed), the
+   leader hub scope applies, the Loader Kodepos mark stays, and one
+   `loader.scan_history_deleted` audit row records the filter and counts.
    Roles: migration 030 grants it to every role that already has
    `scan_resi.view` **except `leader_hub`** (a leader hub scans today and
    does not get the history menu). If a Super Admin grants it to a leader hub
@@ -528,12 +537,15 @@ API (`server/routes/loaderScan.js`, mount `/api/loader-scan`, `scan_resi.view`):
 | POST | `/batches/:id/delete-unprocessed` `{ itemIds?: number[] }` (none = all not processed) → `{ deleted, skipped, batch }` | `scan_resi.delete_unprocessed` |
 | GET | `/history?dateFrom&dateTo&wilayahId&kotaId&status=all\|processed\|unprocessed\|rescanned&q&page&pageSize` → `{ summary, total, items[] }` (dates default to today; range ≤ 92 days → else 400 `DATE_RANGE` / `DATE_RANGE_TOO_LONG`; narrowed to the leader hub scope) | `scan_resi.history` |
 | GET | `/history/export?…` → .xlsx TEMPLATE 3PL (≤ 50 000 rows, else 400 `TOO_MANY_ROWS`) | `scan_resi.history` + `scan_resi.export` |
+| POST | `/history/delete` `{ dateFrom, dateTo, wilayahId?, kotaId?, status?, q? }` → `{ deleted, processed, unprocessed, skipped, batches }` — "Hapus semua" of the filter (≤ 50 000 rows, else 400 `TOO_MANY_ROWS`; narrowed to the leader hub scope) | `scan_resi.history` + `scan_resi.history_delete_all` |
 
 Audit Trail (module 3PL Loader): `loader.scan_recorded` (one row per request,
 counts + up to 20 resi), `loader.scan_closed`, `loader.scan_reopened`,
 `loader.scan_exported`, `loader.scan_items_deleted` (count + up to 20 resi),
 `loader.scan_unprocessed_deleted` (same, for not processed resi),
 `loader.scan_history_exported` (date range, wilayah / cabang, status, rows),
+`loader.scan_history_deleted` ("Hapus semua" of the history: filter, counts
+per kind, skipped, up to 20 resi),
 `loader.scan_denied` (outside the leader hub
 scope); `loader.process` and `loader.job_completed` carry
 `scan_resi_processed` (how many of the template's resi had been scanned).

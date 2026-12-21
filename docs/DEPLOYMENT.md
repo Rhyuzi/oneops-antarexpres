@@ -122,4 +122,5 @@ then import any new `database/migrations/*.sql` via phpMyAdmin and Restart
 (e.g. `027_loader_scan.sql` for Scan resi 3PL, then
 `028_leader_hub_scope.sql` for the leader hub role + wilayah per account, then
 `029_scan_delete_unprocessed.sql` for deleting not processed scanned resi,
-then `030_scan_history.sql` for the scan history of past dates).
+then `030_scan_history.sql` for the scan history of past dates, then
+`031_scan_history_delete_all.sql` for the *Hapus semua* permission of the scan history).

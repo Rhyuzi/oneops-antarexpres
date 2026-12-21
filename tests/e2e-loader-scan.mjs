@@ -52,7 +52,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const work = mkdtempSync(join(tmpdir(), 'oneops-scan-e2e-'))
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(work, 'profile')}`, '--no-first-run', '--window-size=1400,1100', 'about:blank'], { stdio: 'ignore' })
 
-const TEST_RESI = ['004600000001', '004600000002', '004600000003', '004600000009', '004698000002', '004697000001', '004696000001', '004696000002']
+const TEST_RESI = ['004600000001', '004600000002', '004600000003', '004600000009', '004698000002', '004697000001', '004696000001', '004696000002', '004695000052']
 const YESTERDAY = (() => { const d = new Date(`${TODAY}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10) })()
 const key = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 async function cleanup() {
@@ -426,6 +426,41 @@ async function main() {
     assert(Number(n) === 0, `DB rows left: ${n}`)
   })
 
+  await test('Riwayat scan → "Hapus semua": 52 resi over two days (2 pages, one processed) gone in one action; audited', async () => {
+    const [w] = await query('SELECT id FROM master_wilayah WHERE name = ?', [W])
+    const [k] = await query("SELECT id FROM master_wilayah_kota WHERE wilayah_id = ? AND kota = 'ZZ Ciamis'", [w.id])
+    const D3 = (() => { const d = new Date(`${TODAY}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 3); return d.toISOString().slice(0, 10) })()
+    const mk = async (date) => ((await query('SELECT id FROM loader_scan_batches WHERE kota_id = ? AND op_date = ?', [k.id, date]))[0] || {}).id || (await query("INSERT INTO loader_scan_batches (wilayah_id, kota_id, wilayah_name, kota_name, op_date, status) VALUES (?, ?, ?, 'ZZ Ciamis', ?, 'closed')", [w.id, k.id, W, date])).insertId
+    const b1 = await mk(YESTERDAY)
+    const b3 = await mk(D3)
+    const resi = Array.from({ length: 52 }, (_, i) => `0046950000${String(i + 1).padStart(2, '0')}`)
+    for (const [i, r] of resi.entries()) {
+      const [bid, date] = i < 50 ? [b1, YESTERDAY] : [b3, D3]
+      await query('INSERT INTO loader_scan_items (batch_id, resi, scanned_at, scan_count) VALUES (?, ?, ?, 1)', [bid, r, `${date} 09:${String(i % 60).padStart(2, '0')}:00`])
+    }
+    await scan.markProcessed(scan.templateRows({ headers: ['Resi', 'Partner'], rows: [['004695000052', 'SICEPAT']] }), { mode: 'file', job: 'e2e', templateName: 'TEMPLATE 3PL.xlsx', wilayah: W, kota: 'ZZ Ciamis' })
+    await ev(`document.querySelector('[data-preset="last7"]').click()`)
+    await waitFor(`document.querySelector('[data-testid="history-count-total"]')?.innerText.trim() === '52'`, 'summary 52')
+    assert((await ev(`document.querySelectorAll('[data-testid="history-row"]').length`)) === 50, 'page 1 holds 50')
+    assert((await count('history-count-processed')) === 1, 'one processed')
+    assert((await ev(`document.querySelector('[data-testid="history-delete-all"]').innerText`)).includes('Hapus semua (52)'), 'label counts every page')
+    await ev(`document.querySelector('[data-testid="history-delete-all"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="history-delete-all-confirm"]')`, 'confirm')
+    assert((await ev(`document.querySelector('[data-testid="history-delete-all-confirm"]').innerText`)).includes('SEMUA 52 resi'), 'confirm text')
+    assert(!(await exists('history-delete-all')), 'button hidden while confirming')
+    await shot('history-delete-all')
+    await ev(`document.querySelector('[data-testid="history-delete-all-yes"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="history-empty"]') && document.querySelector('[data-testid="history-count-total"]').innerText.trim() === '0'`, 'all gone')
+    assert((await ev(`document.querySelector('[data-testid="history-notice"]').innerText`)).includes('52 resi dihapus'), 'notice')
+    assert(!(await exists('history-delete-all')), 'nothing left → no button')
+    const [{ n }] = await query("SELECT COUNT(*) AS n FROM loader_scan_items WHERE resi LIKE '004695%'")
+    assert(Number(n) === 0, `DB rows left: ${n}`)
+    const [a] = await query("SELECT metadata FROM storage_audit_logs WHERE action = 'loader.scan_history_deleted' ORDER BY id DESC LIMIT 1")
+    const m = typeof a.metadata === 'string' ? JSON.parse(a.metadata) : a.metadata
+    const d = m.details || m
+    assert(d.deleted === 52 && d.processed === 1 && d.unprocessed === 51 && d.wilayah === W, JSON.stringify(d))
+  })
+
   await test('Account Management: leader hub shows "Wilayah belum diatur"; admin sets wilayah W (all cabang)', async () => {
     await send('Page.navigate', { url: BASE + '/ops/access-management/accounts' })
     await waitFor(`!!document.querySelector('input.input.pl-9')`, 'accounts page')
@@ -493,7 +528,7 @@ async function main() {
     await shot('view-only')
   })
 
-  await test('Access Management: module "Scan Resi 3PL" with its 6 permissions; super admin grants "Scan resi" → that role can scan', async () => {
+  await test('Access Management: module "Scan Resi 3PL" with its 7 permissions; super admin grants "Scan resi" → that role can scan', async () => {
     await login('superadmin')
     await send('Page.navigate', { url: BASE + '/ops/access-management/roles' })
     await waitFor(`!!document.querySelector('[data-role="${ROLE_VIEW}"]')`, 'role list')
@@ -502,9 +537,9 @@ async function main() {
     const title = await ev(`document.querySelector('[data-module="scan_resi"] button').innerText.trim()`)
     assert(title === 'Scan Resi 3PL', `module title: ${title}`)
     if (!(await ev(`!!document.querySelector('[data-perm="scan_resi.view"]')`))) await ev(`document.querySelector('[data-module="scan_resi"] button').click()`)
-    await waitFor(`document.querySelectorAll('[data-module="scan_resi"] [data-perm]').length === 6`, 'six permissions')
+    await waitFor(`document.querySelectorAll('[data-module="scan_resi"] [data-perm]').length === 7`, 'seven permissions')
     const state = await ev(`[...document.querySelectorAll('[data-module="scan_resi"] [data-perm]')].map((c) => c.dataset.perm + ':' + c.checked).join()`)
-    assert(state === 'scan_resi.view:true,scan_resi.scan:false,scan_resi.export:false,scan_resi.delete:false,scan_resi.delete_unprocessed:false,scan_resi.history:false', state)
+    assert(state === 'scan_resi.view:true,scan_resi.scan:false,scan_resi.export:false,scan_resi.delete:false,scan_resi.delete_unprocessed:false,scan_resi.history:false,scan_resi.history_delete_all:false', state)
     assert((await ev(`document.querySelector('[data-module="scan_resi"]').innerText`)).includes('Hapus resi yang sudah diproses'), 'labels in Indonesian')
     assert(!(await ev(`[...document.querySelectorAll('[data-perm]')].some((c) => c.dataset.perm.startsWith('loader.scan'))`)), 'no old keys under 3PL Loader')
     await ev(`document.querySelector('[data-perm="scan_resi.scan"]').click()`)

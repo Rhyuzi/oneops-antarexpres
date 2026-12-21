@@ -305,6 +305,7 @@ const PATTERNS: Pattern[] = [
   { re: /^File exceeds the (\d+) MB limit$/, key: 'errors.server.fileTooLarge', params: (m) => ({ mb: m[1] }) },
   { re: /^Choose at most (\d+) days$/, key: 'errors.server.scanDateRangeTooLong', params: (m) => ({ max: m[1] }) },
   { re: /^The export has more than (\d+) rows\. Narrow the filter$/, key: 'errors.server.scanHistoryTooMany', params: (m) => ({ max: m[1] }) },
+  { re: /^More than (\d+) resi match\. Narrow the filter$/, key: 'errors.server.scanHistoryDeleteTooMany', params: (m) => ({ max: m[1] }) },
   { re: /^File type \.(.*?) is not allowed\. Allowed: (.*)$/, key: 'errors.server.fileTypeNotAllowed', params: (m) => ({ ext: m[1], allowed: m[2] }) },
   { re: /^MIME type (.+) is not allowed$/, key: 'errors.server.mimeNotAllowed', params: (m) => ({ mime: m[1] }) },
   { re: /^Reference number may be at most (\d+) characters$/, key: 'errors.server.referensiTooLong', params: (m) => ({ max: m[1] }) },

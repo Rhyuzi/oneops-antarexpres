@@ -325,6 +325,66 @@ async function main() {
       assert.deepStrictEqual([after.json.items.map((i) => i.resi), after.json.summary.processed], [[H(3)], 0]);
       assert.strictEqual((await query("SELECT COUNT(*) AS n FROM loader_processed_resi WHERE resi = ?", [H(1)]))[0].n, 1, "Loader history kept");
     });
+
+    // "Hapus semua": POST /history/delete with the filter (every page). Left now:
+    // H3 (W/A D-1, unprocessed), H5 (W2/C D-1), H6 (W/A D-40), H7 (W/A today).
+    const deleteAll = (filter) => request("POST", "/api/loader-scan/history/delete", filter);
+    const left = async () => {
+      currentUser = superUser;
+      return (await history({ dateFrom: day(-45), dateTo: TODAY, q: `993${block}`, pageSize: 200 })).json.items.map((i) => i.resi).sort();
+    };
+
+    const DEL_ALL = [...ALL_SCAN, "scan_resi.history_delete_all"];
+
+    await test("hapus semua: needs scan_resi.history AND scan_resi.history_delete_all (403 otherwise, also with both per-kind delete keys)", async () => {
+      const range = { dateFrom: day(-45), dateTo: TODAY };
+      currentUser = { ...operational, permissions: new Set([...ALL_SCAN, "scan_resi.delete", "scan_resi.delete_unprocessed"]) };
+      assert.strictEqual((await deleteAll(range)).status, 403, "per-kind delete keys are not enough");
+      currentUser = { ...operational, permissions: new Set(["scan_resi.view", "scan_resi.history_delete_all"]) };
+      assert.strictEqual((await deleteAll(range)).status, 403, "no history key");
+      assert.deepStrictEqual(await left(), [H(3), H(5), H(6), H(7)]);
+    });
+
+    await test("hapus semua: bad range → 400 (same checks as the list)", async () => {
+      currentUser = superUser;
+      const r = await deleteAll({ dateFrom: day(-1), dateTo: day(-2) });
+      assert.deepStrictEqual([r.status, r.json.code], [400, "DATE_RANGE"]);
+    });
+
+    await test("hapus semua: leader hub (scope W / A) removes only its cabang — a W2 filter or no wilayah never reaches W2", async () => {
+      currentUser = { ...leaderHub, permissions: new Set(DEL_ALL) };
+      let r = await deleteAll({ dateFrom: day(-1), dateTo: day(-1), wilayahId: w2Id });
+      assert.deepStrictEqual([r.status, r.json.deleted], [200, 0], "W2 is outside the scope");
+      r = await deleteAll({ dateFrom: day(-1), dateTo: day(-1) });
+      assert.deepStrictEqual([r.status, r.json.deleted, r.json.unprocessed, r.json.batches], [200, 1, 1, 1], JSON.stringify(r.json));
+      assert.deepStrictEqual(await left(), [H(5), H(6), H(7)], "H3 gone, H5 (W2) stays");
+    });
+
+    await test("hapus semua: status tab 'Belum diproses' over every page + date → only those go; audited with the filter", async () => {
+      await scan.markProcessed([{ resi: H(6), data: {} }], { userId: admin.id, mode: "file", job: "histjob", templateName: "TPL hist.xlsx" });
+      currentUser = { ...operational, permissions: new Set(DEL_ALL) };
+      const r = await deleteAll({ dateFrom: day(-45), dateTo: TODAY, status: "unprocessed", q: `993${block}`, pageSize: 1, page: 1 });
+      assert.deepStrictEqual([r.status, r.json.deleted, r.json.skipped, r.json.batches], [200, 2, 0, 2], JSON.stringify(r.json));
+      assert.deepStrictEqual(await left(), [H(6)], "H5 + H7 gone (two dates, two wilayah); H6 processed stays");
+      const a = await lastAudit("loader.scan_history_deleted");
+      assert.deepStrictEqual(
+        [a.details.date_from, a.details.date_to, a.details.status, a.details.q, a.details.deleted, a.details.unprocessed, a.details.processed, a.details.resi.slice().sort()],
+        [day(-45), TODAY, "unprocessed", `993${block}`, 2, 2, 0, [H(5), H(7)]]
+      );
+    });
+
+    await test("hapus semua: processed rows too with only history + history_delete_all; the Loader mark stays; nothing left → 0, no audit", async () => {
+      currentUser = { ...operational, permissions: new Set(DEL_ALL) };
+      let r = await deleteAll({ dateFrom: day(-45), dateTo: TODAY, wilayahId: wId });
+      assert.deepStrictEqual([r.status, r.json.deleted, r.json.processed], [200, 1, 1]);
+      assert.deepStrictEqual(await left(), []);
+      assert.strictEqual((await query("SELECT COUNT(*) AS n FROM loader_processed_resi WHERE resi = ?", [H(6)]))[0].n, 1, "Loader history kept");
+      const before = (await lastAudit("loader.scan_history_deleted")).row.id;
+      currentUser = { ...operational, permissions: new Set(DEL_ALL) };
+      r = await deleteAll({ dateFrom: day(-45), dateTo: TODAY, wilayahId: wId });
+      assert.deepStrictEqual([r.status, r.json.deleted], [200, 0]);
+      assert.strictEqual((await lastAudit("loader.scan_history_deleted")).row.id, before, "no empty audit entry");
+    });
   } finally {
     currentUser = null;
     await cleanup().catch((e) => console.error("cleanup:", e.message));

@@ -148,6 +148,14 @@ export async function deleteUnprocessedItems(batchId: number, itemIds?: number[]
 }
 
 /**
+ * "Hapus semua" of the history: every resi matching the filter (all pages);
+ * the server keeps only the kinds the caller may delete and writes one audit entry.
+ */
+export async function deleteScanHistory(q: ScanHistoryQuery): Promise<{ deleted: number; processed: number; unprocessed: number; skipped: number; batches: number }> {
+  return (await axios.post('/api/loader-scan/history/delete', historyParams(q))).data
+}
+
+/**
  * Delete chosen history rows (any batch / date): one existing per-batch
  * delete request per batch + kind (lib/loaderScan.ts planHistoryDelete).
  * deleted / skipped are summed; a refused batch (403 scope, …) throws after

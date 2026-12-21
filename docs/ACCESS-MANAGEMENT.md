@@ -43,6 +43,7 @@ mirrors the state to hide/disable UI affordances.
 | Scan Resi 3PL | `scan_resi.delete` | Delete scanned resi that are already processed in the Loader Kodepos |
 | Scan Resi 3PL | `scan_resi.delete_unprocessed` | Delete scanned resi that are not processed yet (wrong scan) — migration 029 |
 | Scan Resi 3PL | `scan_resi.history` | Scan history of past dates (filters, export with `.export`) — migration 030 |
+| Scan Resi 3PL | `scan_resi.history_delete_all` | *Hapus semua* in the scan history: every resi of the filter (all pages, processed and not processed) in one action; needs `.history` too — migration 031, no role by default |
 | Number Rechecking | `number_rechecking.view` | Open module |
 | Number Rechecking | `number_rechecking.run` | Execute rechecking (API-gated) |
 | Number Rechecking | `number_rechecking.export` | Export results |
@@ -95,7 +96,7 @@ grants. Without `scan_resi.view` the menu entry and the Loader Kodepos link
 are hidden, the route sends the user to their landing page, and every
 `/api/loader-scan/*` call is 403. With view only, the recap is visible but
 the scan input is locked and finish / export / delete are not offered; the
-server checks `scan_resi.scan` / `.export` / `.delete` / `.delete_unprocessed` / `.history` per route. Changes are
+server checks `scan_resi.scan` / `.export` / `.delete` / `.delete_unprocessed` / `.history` / `.history_delete_all` per route. Changes are
 audited as `role.permissions.update` (granted / revoked). Scan activity
 (`loader.scan_*` audit actions) is listed under the **Scan Resi 3PL** module
 in the Audit Trail. Installs with the earlier `loader.scan_*` keys get their

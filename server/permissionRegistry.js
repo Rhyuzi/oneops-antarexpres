@@ -276,6 +276,13 @@ const PERMISSIONS = [
     action: "view",
     description: "Open the scan history of past dates (date range, wilayah, cabang, status, resi search); export needs Export scanned resi too",
   },
+  {
+    key: "scan_resi.history_delete_all",
+    module: "scan_resi",
+    feature: "Delete all in scan history",
+    action: "delete",
+    description: "Delete every scanned resi that matches the scan history filter (all pages, processed and not processed) in one action; needs Scan history too",
+  },
 
   // --- Master Data: loader reference data (gerai/HUB, Kota_Tujuan → wilayah, kodepos)
   // The 3PL Loader only READS these (loader.view); every change happens here.
