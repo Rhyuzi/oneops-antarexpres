@@ -503,7 +503,165 @@ function deleteIds(itemIds) {
   return ids;
 }
 
+// --- history (scan_resi.history): every batch of a date range -------------------------------
+
+const HISTORY_STATUSES = ["all", "processed", "unprocessed", "rescanned"];
+const HISTORY_MAX_DAYS = 92;
+const HISTORY_EXPORT_MAX = 50000;
+
+/** Days between two YYYY-MM-DD dates (to - from). */
+function daysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+}
+
+/**
+ * History query input → validated filter (pure). Dates default to today;
+ * one date given = that single day; range at most HISTORY_MAX_DAYS days.
+ * Wilayah / cabang are optional; status all | processed | unprocessed |
+ * rescanned (scanned more than once = duplicate scans).
+ */
+function historyFilter(input, today = jakartaDate()) {
+  const b = input || {};
+  const blank = (v) => v === undefined || v === null || v === "";
+  let dateFrom = blank(b.dateFrom) ? null : String(b.dateFrom);
+  let dateTo = blank(b.dateTo) ? null : String(b.dateTo);
+  if (!dateFrom && !dateTo) dateFrom = dateTo = today;
+  else if (!dateFrom) dateFrom = dateTo;
+  else if (!dateTo) dateTo = dateFrom;
+  if (!isValidDate(dateFrom) || !isValidDate(dateTo)) throw new ScanError("The operational date is not valid.", "DATE_INVALID");
+  if (dateFrom > dateTo) throw new ScanError("The start date must be on or before the end date.", "DATE_RANGE");
+  if (daysBetween(dateFrom, dateTo) + 1 > HISTORY_MAX_DAYS) {
+    throw new ScanError(`Choose at most ${HISTORY_MAX_DAYS} days.`, "DATE_RANGE_TOO_LONG");
+  }
+  const wilayahId = blank(b.wilayahId) ? null : idOf(b.wilayahId);
+  if (!blank(b.wilayahId) && !wilayahId) throw new ScanError("The selected wilayah does not exist in Master Data.", "WILAYAH_UNKNOWN");
+  const kotaId = blank(b.kotaId) ? null : idOf(b.kotaId);
+  if (!blank(b.kotaId) && !kotaId) throw new ScanError("The selected cabang does not belong to the selected wilayah.", "CABANG_MISMATCH");
+  return {
+    dateFrom,
+    dateTo,
+    wilayahId,
+    kotaId,
+    status: HISTORY_STATUSES.includes(b.status) ? b.status : "all",
+    q: normalizeResi(b.q),
+  };
+}
+
+/**
+ * SQL (alias b = loader_scan_batches) of the caller's scan scope (pure):
+ * all → nothing; missing (leader hub without wilayah) → no row; scoped →
+ * the account's wilayah (+ cabang). A filter outside the scope matches
+ * nothing rather than leaking other wilayah.
+ */
+function scopeConditions(scope) {
+  if (!scope || scope.mode === "all") return { where: [], params: [] };
+  if (scope.mode !== "scoped") return { where: ["1 = 0"], params: [] };
+  const where = ["b.wilayah_id = ?"];
+  const params = [scope.wilayahId];
+  if (Array.isArray(scope.kotaIds) && scope.kotaIds.length) {
+    where.push(`b.kota_id IN (${scope.kotaIds.map(() => "?").join(", ")})`);
+    params.push(...scope.kotaIds);
+  }
+  return { where, params };
+}
+
+/** WHERE of a history filter, without (base) or with the status. */
+function historyWhere(f, scope, withStatus) {
+  const s = scopeConditions(scope);
+  const where = ["b.op_date BETWEEN ? AND ?", ...s.where];
+  const params = [f.dateFrom, f.dateTo, ...s.params];
+  if (f.wilayahId) {
+    where.push("b.wilayah_id = ?");
+    params.push(f.wilayahId);
+  }
+  if (f.kotaId) {
+    where.push("b.kota_id = ?");
+    params.push(f.kotaId);
+  }
+  if (f.q) {
+    where.push("i.resi LIKE ?");
+    params.push(`%${f.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
+  }
+  if (withStatus && f.status === "rescanned") where.push("i.scan_count > 1");
+  else if (withStatus && f.status !== "all") where.push(statusCondition(f.status));
+  return { where: where.join(" AND "), params };
+}
+
+const HISTORY_FROM = `FROM loader_scan_items i
+  JOIN loader_scan_batches b ON b.id = i.batch_id
+  LEFT JOIN loader_processed_resi p ON p.resi = i.resi`;
+
+/**
+ * Scanned resi of every batch in a date range (newest first), narrowed to
+ * the caller's scope. summary counts ignore the status filter (they label
+ * the status tabs); total is the count for the chosen status.
+ */
+async function listHistory(input, scope, { all = false, today } = {}) {
+  const f = historyFilter(input, today);
+  const base = historyWhere(f, scope, false);
+  const [c] = await query(
+    `SELECT COUNT(*) AS total,
+            COALESCE(SUM(p.resi IS NOT NULL), 0) AS processed,
+            COALESCE(SUM(p.resi IS NULL), 0) AS unprocessed,
+            COALESCE(SUM(i.scan_count > 1), 0) AS rescanned,
+            COUNT(DISTINCT b.id) AS batches
+       ${HISTORY_FROM} WHERE ${base.where}`,
+    base.params
+  );
+  const n = (v) => Number(v) || 0;
+  const summary = { total: n(c.total), processed: n(c.processed), unprocessed: n(c.unprocessed), rescanned: n(c.rescanned), batches: n(c.batches) };
+  const w = historyWhere(f, scope, true);
+  const total = f.status === "all" ? summary.total : summary[f.status];
+  if (all && total > HISTORY_EXPORT_MAX) {
+    throw new ScanError(`The export has more than ${HISTORY_EXPORT_MAX} rows. Narrow the filter.`, "TOO_MANY_ROWS");
+  }
+  const size = Math.min(200, Math.max(1, Number(input && input.pageSize) || 50));
+  const page = Math.max(1, Number(input && input.page) || 1);
+  const rows = await query(
+    `SELECT i.*, u.full_name AS scanned_by_name, p.processed_at, p.template_name, p.row_data, pu.full_name AS processed_by_name,
+            b.wilayah_name, b.kota_name, b.status AS batch_status, DATE_FORMAT(b.op_date, '%Y-%m-%d') AS op_date
+       ${HISTORY_FROM}
+       LEFT JOIN users u ON u.id = i.scanned_by
+       LEFT JOIN users pu ON pu.id = p.processed_by
+      WHERE ${w.where}
+      ORDER BY b.op_date DESC, i.scanned_at DESC, i.id DESC
+      ${all ? "" : `LIMIT ${size} OFFSET ${(page - 1) * size}`}`,
+    w.params
+  );
+  return {
+    filter: f,
+    summary,
+    total,
+    page,
+    pageSize: size,
+    items: rows.map((r) => ({
+      ...itemView(r),
+      date: r.op_date,
+      batchId: Number(r.batch_id),
+      batchStatus: r.batch_status,
+      wilayah: r.wilayah_name,
+      cabang: r.kota_name,
+    })),
+  };
+}
+
+/** "3PL Riwayat 2026-12-01 sd 2026-12-20 Tasikmalaya Ciamis - belum diproses.xlsx" */
+function historyFileName(f, names = {}) {
+  const clean = (s) => String(s || "").replace(/[\\/:*?"<>|\r\n]+/g, " ").trim();
+  const dates = f.dateFrom === f.dateTo ? f.dateFrom : `${f.dateFrom} sd ${f.dateTo}`;
+  const place = [names.wilayah, names.cabang].map(clean).filter(Boolean).join(" ");
+  const suffix = { processed: " - sudah diproses", unprocessed: " - belum diproses", rescanned: " - scan ulang" }[f.status] || "";
+  return `3PL Riwayat ${dates}${place ? ` ${place}` : ""}${suffix}.xlsx`;
+}
+
 module.exports = {
+  HISTORY_STATUSES,
+  HISTORY_MAX_DAYS,
+  HISTORY_EXPORT_MAX,
+  historyFilter,
+  scopeConditions,
+  listHistory,
+  historyFileName,
   deleteProcessedItems,
   deleteUnprocessedItems,
   TEMPLATE_HEADERS,

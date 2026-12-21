@@ -342,6 +342,7 @@ function describe(action, d, entityId) {
     case "loader.scan_unprocessed_deleted": return `Deleted ${x.deleted || 0} not processed resi from the scan of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"})${x.all ? " — all not processed" : ""}`;
     case "loader.scan_denied": return `Scan refused for ${x.wilayah || "?"} / ${x.cabang || "?"}: outside the account's wilayah scope (${String(x.reason || "?")})`;
     case "account.scan_scope_updated": return (x.scope_to ? `Set the scan wilayah of ${who} to ${x.scope_to}` : `Removed the scan wilayah of ${who}`).trim();
+    case "loader.scan_history_exported": return `Exported ${x.rows || 0} resi from the scan history ${x.date_from === x.date_to ? x.date_from || "?" : `${x.date_from || "?"} – ${x.date_to || "?"}`}${x.wilayah ? ` (${x.wilayah}${x.cabang ? ` / ${x.cabang}` : ""})` : ""}, ${x.status || "all"}`;
     case "loader.scan_exported": return `Exported ${x.rows || 0} scanned resi of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"}, ${x.status || "all"})`;
     case "loader.hubs_imported": return `Imported gerai/HUB master${x.file ? ` "${x.file}"` : ""}`;
     case "master_data.create": return `Master Data: created ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;

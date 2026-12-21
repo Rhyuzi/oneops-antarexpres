@@ -99,3 +99,71 @@ export function resiProblem(resi: unknown): ResiProblem | null {
 export function jakartaToday(now: Date = new Date()): string {
   return new Date(now.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10)
 }
+
+// -- scan history (scan_resi.history) ------------------------------------------------------
+
+/** YYYY-MM-DD plus n days (negative = back). */
+export function shiftDate(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+export type HistoryPreset = 'today' | 'yesterday' | 'last7' | 'last30'
+/** Quick date ranges of the history page (relative to today, Asia/Jakarta). */
+export function historyPresetRange(preset: HistoryPreset, today: string): { dateFrom: string; dateTo: string } {
+  if (preset === 'yesterday') {
+    const y = shiftDate(today, -1)
+    return { dateFrom: y, dateTo: y }
+  }
+  if (preset === 'last7') return { dateFrom: shiftDate(today, -6), dateTo: today }
+  if (preset === 'last30') return { dateFrom: shiftDate(today, -29), dateTo: today }
+  return { dateFrom: today, dateTo: today }
+}
+
+/** Which quick range matches the chosen dates (null = custom). */
+export function activePreset(dateFrom: string, dateTo: string, today: string): HistoryPreset | null {
+  for (const p of ['today', 'yesterday', 'last7', 'last30'] as const) {
+    const r = historyPresetRange(p, today)
+    if (r.dateFrom === dateFrom && r.dateTo === dateTo) return p
+  }
+  return null
+}
+
+/** Same limit as the server (scan.js HISTORY_MAX_DAYS). */
+export const HISTORY_MAX_DAYS = 92
+/** Why a date range cannot be searched (null = fine). */
+export function historyRangeProblem(dateFrom: string, dateTo: string): 'invalid' | 'order' | 'too_long' | null {
+  const ok = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`))
+  if (!ok(dateFrom) || !ok(dateTo)) return 'invalid'
+  if (dateFrom > dateTo) return 'order'
+  const days = Math.round((Date.parse(`${dateTo}T00:00:00Z`) - Date.parse(`${dateFrom}T00:00:00Z`)) / 86400000) + 1
+  return days > HISTORY_MAX_DAYS ? 'too_long' : null
+}
+
+/**
+ * History delete plan (pure): chosen rows → one request per batch + kind,
+ * because the server deletes per batch (delete-processed needs
+ * scan_resi.delete, delete-unprocessed scan_resi.delete_unprocessed, and it
+ * re-checks the state). Rows the user may not delete are left out (skipped).
+ */
+export interface HistoryDeleteRow { id: number; batchId: number; state: 'processed' | 'unprocessed' }
+export interface HistoryDeleteCall { batchId: number; kind: 'processed' | 'unprocessed'; itemIds: number[] }
+export function planHistoryDelete(
+  rows: readonly HistoryDeleteRow[],
+  can: { processed: boolean; unprocessed: boolean }
+): { calls: HistoryDeleteCall[]; skipped: number } {
+  const calls = new Map<string, HistoryDeleteCall>()
+  let skipped = 0
+  for (const r of rows) {
+    if (!can[r.state]) {
+      skipped++
+      continue
+    }
+    const key = `${r.batchId}:${r.state}`
+    const call = calls.get(key) ?? { batchId: r.batchId, kind: r.state, itemIds: [] }
+    if (!call.itemIds.includes(r.id)) call.itemIds.push(r.id)
+    calls.set(key, call)
+  }
+  return { calls: [...calls.values()], skipped }
+}

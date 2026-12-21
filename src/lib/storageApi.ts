@@ -56,6 +56,10 @@ export interface StorageFile {
   version_count: number
   delete_approval?: number | null
   delete_approval_effective?: boolean
+  /** Rights of this file's folder (a search can span folders with different rights). */
+  capabilities?: FileCapabilities
+  /** "Finance / 2026 / Invoices" — set on search results (files of several folders). */
+  folder_path?: string
 }
 
 export interface FileVersion {
@@ -131,6 +135,8 @@ export interface FilesResponse {
   page: number
   pageSize: number
   capabilities: FileCapabilities | null
+  /** none = All folders without search (no files); folder = direct files; folder_tree / all = search. */
+  scope?: 'none' | 'folder' | 'folder_tree' | 'all'
 }
 
 // ---------------------------------------------------------------------------

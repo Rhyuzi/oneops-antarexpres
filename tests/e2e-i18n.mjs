@@ -152,7 +152,7 @@ async function main() {
     await waitFor(`location.pathname.startsWith('/ops/')`, 'login')
     await sleep(600)
     const side = await bodyText(`document.querySelector('aside')`)
-    for (const k of ['nav.dataCenter', 'nav.numberRechecking', 'nav.accountManagement', 'nav.auditTrail', 'nav.collapse']) {
+    for (const k of ['nav.groupOperations', 'nav.numberRechecking', 'nav.accountManagement', 'nav.auditTrail', 'nav.collapse']) {
       assert(side.includes(ID[k]), `sidebar missing ${ID[k]}`)
     }
     assert((await ev('document.title')).startsWith(ID['nav.dataWarrior']), 'title not localized')
@@ -259,7 +259,7 @@ async function main() {
     await ev(`[...document.querySelector('aside').querySelectorAll('button[aria-pressed]')].find((b) => b.getAttribute('lang') === 'en').click()`)
     await sleep(300)
     const txt = await bodyText()
-    assert(txt.includes(EN['accounts.subtitle']) && txt.includes(EN['nav.dataCenter']), 'not English')
+    assert(txt.includes(EN['accounts.subtitle']) && txt.includes(EN['nav.groupOperations']), 'not English')
     assert(!txt.includes(ID['accounts.subtitle']), 'Indonesian left')
     assert((await ev(`localStorage.getItem('oneops.locale')`)) === 'en', 'not persisted')
     assert(!requests.slice(m).some((r) => r.path.startsWith('/api/auth')), 'switch touched auth endpoints')

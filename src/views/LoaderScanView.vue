@@ -9,7 +9,7 @@
  * file. The export is the TEMPLATE 3PL format.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, ClipboardList, Download, Lock, MapPin, Play, RotateCcw, ScanLine, Search, ShieldAlert, Trash2, Volume2, VolumeX, Wand2, XCircle } from 'lucide-vue-next'
+import { AlertTriangle, CalendarDays, History, CheckCircle2, ChevronRight, ClipboardList, Download, Lock, MapPin, Play, RotateCcw, ScanLine, Search, ShieldAlert, Trash2, Volume2, VolumeX, Wand2, XCircle } from 'lucide-vue-next'
 import LoadingButton from '../components/LoadingButton.vue'
 import { useAsyncAction } from '../composables/useAsyncAction'
 import { authStore } from '../stores/auth'
@@ -32,6 +32,7 @@ import {
   type WilayahScanOption,
 } from '../lib/loaderScan'
 import { branchSoundUrl, createScanSound, MUTE_KEY } from '../lib/scanSound'
+import { announceScan } from '../lib/scanSync'
 import {
   deleteProcessedItems,
   deleteUnprocessedItems,
@@ -242,6 +243,7 @@ async function drain(): Promise<void> {
       try {
         const r = await sendScans(first, chunk.map((q) => q.entry.resi))
         r.results.forEach((res, i) => update(chunk[i].entry, { ...res, state: res.status }))
+        announceScan()
         playResult(r.results.some((res) => res.status === 'invalid'), chunk[chunk.length - 1].cabang)
         // The server dates every scan itself (today in Asia/Jakarta).
         if (r.batch.date && r.batch.date !== date.value) {
@@ -424,9 +426,14 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
         </h1>
         <p class="mt-1 text-sm text-slate-500">{{ t('loaderScan.subtitle') }}</p>
       </div>
-      <router-link v-if="authStore.can('loader.view')" :to="{ name: 'kodepos-loader' }" class="btn btn-secondary">
-        <Wand2 :size="16" /> {{ t('loaderScan.toLoader') }}
-      </router-link>
+      <div class="flex flex-wrap gap-2">
+        <router-link v-if="authStore.can('scan_resi.history')" :to="{ name: 'loader-scan-history' }" class="btn btn-secondary" data-testid="to-scan-history">
+          <History :size="16" /> {{ t('loaderScanHistory.open') }}
+        </router-link>
+        <router-link v-if="authStore.can('loader.view')" :to="{ name: 'kodepos-loader' }" class="btn btn-secondary">
+          <Wand2 :size="16" /> {{ t('loaderScan.toLoader') }}
+        </router-link>
+      </div>
     </div>
 
     <p v-if="optionsError" class="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{{ optionsError }}</p>

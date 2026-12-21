@@ -42,6 +42,7 @@ mirrors the state to hide/disable UI affordances.
 | Scan Resi 3PL | `scan_resi.export` | Export scanned resi (TEMPLATE 3PL Excel) |
 | Scan Resi 3PL | `scan_resi.delete` | Delete scanned resi that are already processed in the Loader Kodepos |
 | Scan Resi 3PL | `scan_resi.delete_unprocessed` | Delete scanned resi that are not processed yet (wrong scan) — migration 029 |
+| Scan Resi 3PL | `scan_resi.history` | Scan history of past dates (filters, export with `.export`) — migration 030 |
 | Number Rechecking | `number_rechecking.view` | Open module |
 | Number Rechecking | `number_rechecking.run` | Execute rechecking (API-gated) |
 | Number Rechecking | `number_rechecking.export` | Export results |
@@ -88,13 +89,13 @@ Registry source of truth: `server/permissionRegistry.js` (code) and
 
 ### Scan Resi 3PL (module `scan_resi`, migration 027)
 
-Its own module in **Access Management → Module permissions** (five keys,
+Its own module in **Access Management → Module permissions** (six keys,
 above), managed like any other module. super_admin has all of them without
 grants. Without `scan_resi.view` the menu entry and the Loader Kodepos link
 are hidden, the route sends the user to their landing page, and every
 `/api/loader-scan/*` call is 403. With view only, the recap is visible but
 the scan input is locked and finish / export / delete are not offered; the
-server checks `scan_resi.scan` / `.export` / `.delete` / `.delete_unprocessed` per route. Changes are
+server checks `scan_resi.scan` / `.export` / `.delete` / `.delete_unprocessed` / `.history` per route. Changes are
 audited as `role.permissions.update` (granted / revoked). Scan activity
 (`loader.scan_*` audit actions) is listed under the **Scan Resi 3PL** module
 in the Audit Trail. Installs with the earlier `loader.scan_*` keys get their
@@ -103,7 +104,8 @@ grants moved to `scan_resi.*` by 027.
 ### Role `leader_hub` (migration 028)
 
 Seeded with `scan_resi.view`, `scan_resi.scan`, `scan_resi.export` and
-`scan_resi.delete`
+`scan_resi.delete` — not `scan_resi.history` (migration 030 grants the scan
+history to the other scan roles only; a leader hub works on today's scans)
 (change them in Access Management like any role). A leader hub scans resi
 only for the wilayah set on **their account**:
 

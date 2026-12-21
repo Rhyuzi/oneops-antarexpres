@@ -1,36 +1,15 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  Building2,
-  Database,
-  Hash,
-  Landmark,
-  Map as MapIcon,
-  History,
-  Mailbox,
-  MapPinned,
-  ScanSearch,
-  ScanLine,
-  ScrollText,
-  Wand2,
-  ShieldCheck,
-  BadgeDollarSign,
-  Users,
-  LogOut,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  UserCog,
-  X,
-  IdCard,
-} from 'lucide-vue-next'
+import { Database, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserCog, X } from 'lucide-vue-next'
 import { authStore } from '../stores/auth'
 import LoadingButton from '../components/LoadingButton.vue'
 import AccountMenu from '../components/account/AccountMenu.vue'
 import { roleName, useRoleSwitch } from '../composables/useRoleSwitch'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
-import { t, type MessageKey } from '../i18n'
+import SidebarNav from '../components/SidebarNav.vue'
+import { buildNavSections } from '../lib/navigation'
+import { t } from '../i18n'
 import { useAsyncAction } from '../composables/useAsyncAction'
 
 const route = useRoute()
@@ -61,73 +40,12 @@ watch(
   }
 )
 
-interface NavItem {
-  name: string
-  label: MessageKey
-  icon: unknown
-  permission?: string
-  superAdminOnly?: boolean
-}
-
-const navGroups = computed(() => {
-  const groups: Array<{ label: MessageKey; items: NavItem[] }> = [
-    {
-      label: 'nav.dataCenter',
-      items: [
-        { name: 'data-warrior', label: 'nav.dataWarrior', icon: Database, permission: 'data_warrior.view' },
-        { name: 'number-rechecking', label: 'nav.numberRechecking', icon: ScanSearch, permission: 'number_rechecking.view' },
-        { name: 'kodepos-loader', label: 'nav.kodeposLoader', icon: Wand2, permission: 'loader.view' },
-        { name: 'loader-scan', label: 'nav.loaderScan', icon: ScanLine, permission: 'scan_resi.view' },
-        { name: 'incentive', label: 'nav.incentive', icon: BadgeDollarSign, permission: 'incentive.view' },
-        { name: 'employees', label: 'nav.employees', icon: IdCard, permission: 'employee.view' },
-      ],
-    },
-  ]
-
-  // MASTER DATA: loader reference data (CRUD needs master_data.manage; the
-  // 3PL Loader only reads it). Audit trail needs master_data.audit.
-  if (authStore.can('master_data.view')) {
-    const mdItems: NavItem[] = [
-      { name: 'master-data-hubs', label: 'nav.mdHubs', icon: Building2, permission: 'master_data.view' },
-      { name: 'master-data-kota-wilayah', label: 'nav.mdKotaWilayah', icon: MapPinned, permission: 'master_data.view' },
-      { name: 'master-data-kodepos', label: 'nav.mdKodepos', icon: Mailbox, permission: 'master_data.view' },
-      { name: 'master-data-wilayah', label: 'nav.mdWilayah', icon: Landmark, permission: 'master_data.view' },
-      { name: 'master-data-cust-id', label: 'nav.mdCustId', icon: Hash, permission: 'master_data.view' },
-      { name: 'master-data-wilayah-kota', label: 'nav.mdWilayahKota', icon: MapIcon, permission: 'master_data.view' },
-      { name: 'master-data-audit', label: 'nav.mdAudit', icon: History, permission: 'master_data.audit' },
-    ]
-    groups.push({ label: 'nav.masterData', items: mdItems })
-  }
-
-  // ACCESS MANAGEMENT: Roles & Permissions is super-admin only; Account
-  // Management is visible to anyone with account_management.view.
-  const accessItems: NavItem[] = []
-  if (authStore.isSuperAdmin) {
-    accessItems.push({ name: 'access-management-roles', label: 'nav.rolesPermissions', icon: ShieldCheck, superAdminOnly: true })
-  }
-  if (authStore.can('account_management.view')) {
-    accessItems.push({ name: 'access-management-accounts', label: 'nav.accountManagement', icon: Users, permission: 'account_management.view' })
-  }
-  if (authStore.can('audit_trail.view')) {
-    accessItems.push({ name: 'audit-trail', label: 'nav.auditTrail', icon: ScrollText, permission: 'audit_trail.view' })
-  }
-  if (accessItems.length) {
-    groups.push({ label: 'nav.accessManagement', items: accessItems })
-  }
-
-  // A group whose items are all hidden for the (active) role is not shown.
-  return groups.filter((g) => g.items.some(itemVisible))
-})
-
-function itemVisible(item: NavItem): boolean {
-  if (item.superAdminOnly) return authStore.isSuperAdmin
-  if (item.permission) return authStore.can(item.permission)
-  return true
-}
-
-function isActive(name: string): boolean {
-  return route.name === name
-}
+// Sidebar: Data Warrior on its own at the top, then light domain sub-labels
+// (lib/navigation.ts). Recomputed when the (active) role changes.
+const navSections = computed(() =>
+  buildNavSections({ can: (k) => authStore.can(k), isSuperAdmin: authStore.isSuperAdmin })
+)
+const activeName = computed(() => (typeof route.name === 'string' ? route.name : null))
 
 const logoutAction = useAsyncAction(async (): Promise<void> => {
   await authStore.logout()
@@ -175,33 +93,7 @@ const logoutAction = useAsyncAction(async (): Promise<void> => {
       </div>
 
       <!-- Navigation -->
-      <nav class="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-3 py-4">
-        <div v-for="group in navGroups" :key="group.label">
-          <p
-            v-if="!(collapsed && isDesktop)"
-            class="mb-2 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400"
-          >
-            {{ t(group.label) }}
-          </p>
-          <ul class="space-y-1">
-            <li v-for="item in group.items.filter(itemVisible)" :key="item.name">
-              <router-link
-                :to="{ name: item.name }"
-                class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition"
-                :class="
-                  isActive(item.name)
-                    ? 'bg-indigo-50 text-indigo-700'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                "
-                :title="collapsed && isDesktop ? t(item.label) : undefined"
-              >
-                <component :is="item.icon" :size="18" class="shrink-0" />
-                <span v-if="!(collapsed && isDesktop)">{{ t(item.label) }}</span>
-              </router-link>
-            </li>
-          </ul>
-        </div>
-      </nav>
+      <SidebarNav :sections="navSections" :active-name="activeName" :compact="collapsed && isDesktop" />
 
       <!-- User + collapse: anchored at the bottom, outside the nav scroll area -->
       <div class="shrink-0 border-t border-slate-200 bg-white p-3">

@@ -17,6 +17,10 @@
  *        resi that is not processed yet
  *   POST /batches/:id/delete-unprocessed  scan_resi.delete_unprocessed  { itemIds?: number[] } —
  *        remove resi that are NOT processed yet (wrong scan); never an already processed resi
+ *   GET  /history?dateFrom&dateTo&wilayahId&kotaId&status&q&page&pageSize   scan_resi.history
+ *        every scan of a date range (past days too, at most 92 days), newest first, with a
+ *        summary; status all|processed|unprocessed|rescanned; narrowed to the caller's scope
+ *   GET  /history/export?…   scan_resi.history + scan_resi.export → .xlsx (TEMPLATE 3PL)
  *
  * A scanned resi is "not processed" until the Loader Kodepos produces a
  * loader file from a template that contains it (scan.markProcessed, called
@@ -36,6 +40,7 @@ const scan = require("../loader/scan");
 const scanScope = require("../loader/scanScope");
 const scanSounds = require("../loader/scanSounds");
 const { config } = require("../config");
+const { query } = require("../db");
 
 const router = express.Router();
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -225,6 +230,55 @@ router.post("/batches/:id/delete-unprocessed", requirePermission("scan_resi.dele
   }
 });
 
+// History (scan_resi.history): every scan of a date range, narrowed to the caller's scope.
+router.get("/history", requirePermission("scan_resi.history"), async (req, res) => {
+  try {
+    const scope = await scanScope.scopeOfUser(req.user);
+    const out = await scan.listHistory(req.query, scope);
+    out.items = out.items.map(({ data, ...rest }) => rest);
+    return res.json({ ok: true, today: scan.jakartaDate(), ...out });
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+router.get("/history/export", requirePermission("scan_resi.history"), requirePermission("scan_resi.export"), async (req, res) => {
+  try {
+    const scope = await scanScope.scopeOfUser(req.user);
+    const { filter: f, items } = await scan.listHistory(req.query, scope, { all: true });
+    const names = {};
+    if (f.wilayahId) names.wilayah = ((await query("SELECT name FROM master_wilayah WHERE id = ?", [f.wilayahId]))[0] || {}).name;
+    if (f.kotaId) names.cabang = ((await query("SELECT kota FROM master_wilayah_kota WHERE id = ?", [f.kotaId]))[0] || {}).kota;
+    const buffer = scan.buildExportWorkbook(items);
+    const filename = scan.historyFileName(f, names);
+    await logAudit({
+      req,
+      action: "loader.scan_history_exported",
+      entityType: "loader_scan_batch",
+      metadata: {
+        date_from: f.dateFrom,
+        date_to: f.dateTo,
+        wilayah: names.wilayah || null,
+        cabang: names.cabang || null,
+        status: f.status,
+        q: f.q || null,
+        rows: items.length,
+        output: filename,
+      },
+    });
+    return sendXlsx(res, buffer, filename);
+  } catch (err) {
+    return fail(res, err);
+  }
+});
+
+function sendXlsx(res, buffer, filename) {
+  res.setHeader("Content-Type", XLSX_MIME);
+  res.setHeader("Content-Disposition", `attachment; filename="${filename.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  res.setHeader("Cache-Control", "no-store");
+  return res.send(buffer);
+}
+
 router.get("/batches/:id/export", requirePermission("scan_resi.export"), async (req, res) => {
   try {
     const batch = await scan.getBatchById(req.params.id);
@@ -234,10 +288,7 @@ router.get("/batches/:id/export", requirePermission("scan_resi.export"), async (
     const buffer = scan.buildExportWorkbook(items);
     const filename = scan.exportFileName(batch, status);
     await logAudit({ req, action: "loader.scan_exported", entityType: "loader_scan_batch", entityId: batch.id, metadata: { ...auditCtx(batch), status, rows: items.length, output: filename } });
-    res.setHeader("Content-Type", XLSX_MIME);
-    res.setHeader("Content-Disposition", `attachment; filename="${filename.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "'")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
-    res.setHeader("Cache-Control", "no-store");
-    return res.send(buffer);
+    return sendXlsx(res, buffer, filename);
   } catch (err) {
     return fail(res, err);
   }

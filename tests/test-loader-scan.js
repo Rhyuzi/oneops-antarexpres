@@ -327,10 +327,10 @@ test("i18n: leader hub / read-only date texts in both languages", () => {
 
 // =============================================================================
 section("Scan Resi 3PL in Access Management (module scan_resi)");
-const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed"];
-test("own module 'Scan Resi 3PL' in the registry: view / create / export / delete / delete_unprocessed, nothing left under loader", () => {
+const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed", "scan_resi.history"];
+test("own module 'Scan Resi 3PL' in the registry: view / create / export / delete / delete_unprocessed / history, nothing left under loader", () => {
   const mine = registry.PERMISSIONS.filter((p) => p.module === "scan_resi");
-  assert.deepStrictEqual(mine.map((p) => [p.key, p.action]), [["scan_resi.view", "view"], ["scan_resi.scan", "create"], ["scan_resi.export", "export"], ["scan_resi.delete", "delete"], ["scan_resi.delete_unprocessed", "delete"]]);
+  assert.deepStrictEqual(mine.map((p) => [p.key, p.action]), [["scan_resi.view", "view"], ["scan_resi.scan", "create"], ["scan_resi.export", "export"], ["scan_resi.delete", "delete"], ["scan_resi.delete_unprocessed", "delete"], ["scan_resi.history", "view"]]);
   assert.strictEqual(registry.MODULE_LABELS.scan_resi, "Scan Resi 3PL");
   assert.ok(!registry.PERMISSIONS.some((p) => /^loader\.scan/.test(p.key)), "old loader.scan_* keys gone");
   for (const k of KEYS) assert.ok(registry.isValidKey(k), k);
@@ -355,7 +355,7 @@ test("backend: mount needs scan_resi.view; every write route its own key", () =>
 test("frontend: route, menu, landing and buttons use the scan_resi keys", () => {
   const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
   assert.ok(/name: 'loader-scan'[\s\S]{0,120}permission: 'scan_resi\.view'/.test(read("src/router/index.ts")));
-  assert.ok(read("src/layouts/OpsLayout.vue").includes("name: 'loader-scan', label: 'nav.loaderScan', icon: ScanLine, permission: 'scan_resi.view'"));
+  assert.ok(read("src/lib/navigation.ts").includes("{ name: 'loader-scan', label: 'nav.loaderScan', icon: ScanLine, requires: ['scan_resi.view'] }"));
   assert.ok(read("src/router/landing.ts").includes("authStore.can('scan_resi.view')"));
   const view = read("src/views/LoaderScanView.vue");
   for (const k of ["scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed"]) assert.ok(view.includes(`authStore.can('${k}')`), k);
@@ -375,7 +375,7 @@ test("i18n: module + every scan_resi permission labelled in both languages; audi
   for (const loc of ["en", "id"]) {
     setLocale(loc);
     assert.strictEqual(t("permissions.modules.scan_resi"), "Scan Resi 3PL");
-    for (const k of ["view", "scan", "export", "delete", "delete_unprocessed"]) {
+    for (const k of ["view", "scan", "export", "delete", "delete_unprocessed", "history"]) {
       assert.ok(hasKey(`permissions.keys.scan_resi.${k}.feature`) && hasKey(`permissions.keys.scan_resi.${k}.description`), `${loc} ${k}`);
     }
   }
@@ -437,6 +437,122 @@ test("i18n: delete texts in both languages", () => {
   assert.ok(t("loaderScan.deleteUnprocessedConfirm", { count: "2" }).includes("sudah diproses tetap ada"));
   assert.ok(t("loaderScan.deleteConfirm", { count: "3" }).includes("belum diproses tetap ada"));
   assert.strictEqual(t("loaderScan.leaderHubBadge"), "Leader Hub");
+  setLocale("en");
+});
+
+// =============================================================================
+section("Scan history (scan_resi.history, migration 030)");
+test("historyFilter: no date → today; one date → that day; order + 92-day limit; bad ids / dates → 400", () => {
+  const T = "2026-12-21";
+  assert.deepStrictEqual(S.historyFilter({}, T), { dateFrom: T, dateTo: T, wilayahId: null, kotaId: null, status: "all", q: "" });
+  assert.deepStrictEqual([S.historyFilter({ dateFrom: "2026-12-01" }, T).dateTo, S.historyFilter({ dateTo: "2026-12-02" }, T).dateFrom], ["2026-12-01", "2026-12-02"]);
+  const f = S.historyFilter({ dateFrom: "2026-11-01", dateTo: "2026-12-20", wilayahId: "3", kotaId: 7, status: "rescanned", q: " 0046 " }, T);
+  assert.deepStrictEqual([f.wilayahId, f.kotaId, f.status, f.q], [3, 7, "rescanned", "0046"]);
+  assert.strictEqual(S.historyFilter({ status: "weird" }, T).status, "all");
+  const code = (input) => { try { S.historyFilter(input, T); return null; } catch (e) { return [e.status, e.code]; } };
+  assert.deepStrictEqual(code({ dateFrom: "2026-12-10", dateTo: "2026-12-09" }), [400, "DATE_RANGE"]);
+  assert.deepStrictEqual(code({ dateFrom: "2026-02-30" }), [400, "DATE_INVALID"]);
+  assert.strictEqual(code({ dateFrom: "2026-01-01", dateTo: "2026-04-02" }), null, "92 days (the limit)");
+  assert.deepStrictEqual(code({ dateFrom: "2026-01-01", dateTo: "2026-04-03" }), [400, "DATE_RANGE_TOO_LONG"], "93 days");
+  assert.deepStrictEqual(code({ wilayahId: "x" }), [400, "WILAYAH_UNKNOWN"]);
+  assert.deepStrictEqual(code({ kotaId: -1 }), [400, "CABANG_MISMATCH"]);
+});
+test("scopeConditions: all → none; leader hub without wilayah → no row; scoped → wilayah (+ cabang)", () => {
+  assert.deepStrictEqual(S.scopeConditions({ mode: "all" }), { where: [], params: [] });
+  assert.deepStrictEqual(S.scopeConditions({ mode: "missing" }), { where: ["1 = 0"], params: [] });
+  assert.deepStrictEqual(S.scopeConditions({ mode: "scoped", wilayahId: 4, kotaIds: null }), { where: ["b.wilayah_id = ?"], params: [4] });
+  assert.deepStrictEqual(S.scopeConditions({ mode: "scoped", wilayahId: 4, kotaIds: [8, 9] }), { where: ["b.wilayah_id = ?", "b.kota_id IN (?, ?)"], params: [4, 8, 9] });
+});
+test("historyFileName: day or range, wilayah / cabang, status suffix", () => {
+  const f = (o) => ({ dateFrom: "2026-12-20", dateTo: "2026-12-20", status: "all", ...o });
+  assert.strictEqual(S.historyFileName(f()), "3PL Riwayat 2026-12-20.xlsx");
+  assert.strictEqual(S.historyFileName(f({ dateFrom: "2026-12-01", status: "unprocessed" }), { wilayah: "Tasikmalaya", cabang: "Ciamis" }), "3PL Riwayat 2026-12-01 sd 2026-12-20 Tasikmalaya Ciamis - belum diproses.xlsx");
+  assert.strictEqual(S.historyFileName(f({ status: "rescanned" }), { wilayah: "A/B" }), "3PL Riwayat 2026-12-20 A B - scan ulang.xlsx");
+});
+test("client: presets, shiftDate (month / year edge), range problems like the server", () => {
+  assert.strictEqual(L.shiftDate("2026-03-01", -1), "2026-02-28");
+  assert.strictEqual(L.shiftDate("2026-12-31", 1), "2027-01-01");
+  const T = "2026-12-21";
+  assert.deepStrictEqual(L.historyPresetRange("yesterday", T), { dateFrom: "2026-12-20", dateTo: "2026-12-20" });
+  assert.deepStrictEqual(L.historyPresetRange("last7", T), { dateFrom: "2026-12-15", dateTo: T });
+  assert.deepStrictEqual(L.historyPresetRange("last30", T), { dateFrom: "2026-11-22", dateTo: T });
+  assert.strictEqual(L.activePreset("2026-12-20", "2026-12-20", T), "yesterday");
+  assert.strictEqual(L.activePreset("2026-12-01", "2026-12-20", T), null);
+  assert.strictEqual(L.historyRangeProblem("2026-12-02", "2026-12-01"), "order");
+  assert.strictEqual(L.historyRangeProblem("", T), "invalid");
+  assert.strictEqual(L.historyRangeProblem("2026-09-21", T), null);
+  assert.strictEqual(L.historyRangeProblem("2026-09-20", T), "too_long");
+  assert.strictEqual(L.HISTORY_MAX_DAYS, S.HISTORY_MAX_DAYS);
+});
+test("history delete plan: one call per batch + kind; rows without the right key skipped; no duplicates", () => {
+  const rows = [
+    { id: 1, batchId: 10, state: "processed" },
+    { id: 2, batchId: 10, state: "unprocessed" },
+    { id: 3, batchId: 11, state: "unprocessed" },
+    { id: 4, batchId: 10, state: "unprocessed" },
+    { id: 4, batchId: 10, state: "unprocessed" },
+  ];
+  assert.deepStrictEqual(L.planHistoryDelete(rows, { processed: true, unprocessed: true }), {
+    calls: [
+      { batchId: 10, kind: "processed", itemIds: [1] },
+      { batchId: 10, kind: "unprocessed", itemIds: [2, 4] },
+      { batchId: 11, kind: "unprocessed", itemIds: [3] },
+    ],
+    skipped: 0,
+  });
+  assert.deepStrictEqual(L.planHistoryDelete(rows, { processed: false, unprocessed: true }).skipped, 1);
+  assert.deepStrictEqual(L.planHistoryDelete(rows, { processed: true, unprocessed: false }), { calls: [{ batchId: 10, kind: "processed", itemIds: [1] }], skipped: 4 });
+  assert.deepStrictEqual(L.planHistoryDelete([], { processed: true, unprocessed: true }), { calls: [], skipped: 0 });
+});
+test("history page: delete offered per key like the scan page, via the per-batch endpoints (server rules + audit unchanged)", () => {
+  const view = fs.readFileSync(path.join(ROOT, "src/views/LoaderScanHistoryView.vue"), "utf8");
+  for (const k of ["scan_resi.delete", "scan_resi.delete_unprocessed"]) assert.ok(view.includes(`authStore.can('${k}')`), k);
+  assert.ok(view.includes("deleteHistoryItems(rows, { processed: canDelete.value, unprocessed: canDeleteUnprocessed.value })"));
+  const api = fs.readFileSync(path.join(ROOT, "src/lib/loaderScanApi.ts"), "utf8");
+  const fn = api.slice(api.indexOf("export async function deleteHistoryItems"));
+  assert.ok(fn.includes("deleteProcessedItems(c.batchId, c.itemIds)") && fn.includes("deleteUnprocessedItems(c.batchId, c.itemIds)"));
+});
+test("routes: /history needs scan_resi.history (+ view mount) and uses the caller's scope; export needs history + export, audited", () => {
+  const route = fs.readFileSync(path.join(ROOT, "server/routes/loaderScan.js"), "utf8");
+  assert.ok(/router\.get\("\/history", requirePermission\("scan_resi\.history"\)/.test(route));
+  assert.ok(/router\.get\("\/history\/export", requirePermission\("scan_resi\.history"\), requirePermission\("scan_resi\.export"\)/.test(route));
+  const body = route.slice(route.indexOf('router.get("/history"'), route.indexOf("function sendXlsx"));
+  assert.strictEqual((body.match(/scanScope\.scopeOfUser\(req\.user\)/g) || []).length, 2, "both narrowed to the scope");
+  assert.ok(body.includes('"loader.scan_history_exported"') && body.includes("scan.buildExportWorkbook(items)"));
+  assert.ok(fs.readFileSync(path.join(ROOT, "server/audit.js"), "utf8").includes('case "loader.scan_history_exported":'), "audit summary");
+});
+test("frontend: route + menu need scan_resi.history (menu also view), scan page links to it; leader hub not granted by 030", () => {
+  const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+  assert.ok(/name: 'loader-scan-history'[\s\S]{0,160}permission: 'scan_resi\.history'/.test(read("src/router/index.ts")));
+  assert.ok(read("src/lib/navigation.ts").includes("{ name: 'loader-scan-history', label: 'nav.loaderScanHistory', icon: History, requires: ['scan_resi.view', 'scan_resi.history'] }"));
+  assert.ok(read("src/views/LoaderScanView.vue").includes("authStore.can('scan_resi.history')"));
+  assert.ok(read("src/views/LoaderScanView.vue").includes("announceScan()"), "scan page tells the history tab");
+  const sql = read("database/migrations/030_scan_history.sql");
+  const p = registry.PERMISSIONS.find((x) => x.key === "scan_resi.history");
+  assert.ok(sql.includes(`('${p.key}', '${p.module}', '${p.feature}', '${p.action}', '${p.description}')`), "in sync with the registry");
+  assert.ok(sql.includes("r.`name` <> 'leader_hub'") && sql.includes("v.`permission_key` = 'scan_resi.view'"), "granted to scan roles except leader hub");
+  assert.ok(read("database/migrations/030_rollback.sql").includes("DELETE FROM `permissions` WHERE `permission_key` = 'scan_resi.history'"));
+});
+test("i18n: history page in both languages; its server errors localized", () => {
+  const out = esbuild.buildSync({
+    stdin: { contents: "export * from './src/i18n/index'\nexport { localizeMessage } from './src/i18n/systemMessages'", resolveDir: ROOT, loader: "ts" },
+    bundle: true, platform: "node", format: "cjs", write: false, target: "node14", logLevel: "silent",
+  });
+  const mod = { exports: {} };
+  new Function("module", "exports", "require", out.outputFiles[0].text)(mod, mod.exports, require);
+  const { setLocale, t, localizeMessage } = mod.exports;
+  setLocale("id");
+  assert.strictEqual(localizeMessage("The start date must be on or before the end date."), "Tanggal awal harus sama atau sebelum tanggal akhir.");
+  assert.strictEqual(localizeMessage("Choose at most 92 days."), "Pilih paling banyak 92 hari.");
+  assert.strictEqual(localizeMessage("The export has more than 50000 rows. Narrow the filter."), "Ekspor lebih dari 50000 baris. Persempit filternya.");
+  assert.strictEqual(t("nav.loaderScanHistory"), "Riwayat scan resi");
+  assert.strictEqual(t("permissions.keys.scan_resi.history.feature"), "Riwayat scan");
+  assert.strictEqual(t("loaderScanHistory.listRange", { from: "1", to: "2" }), "Hasil scan 1 – 2");
+  setLocale("en");
+  assert.strictEqual(t("loaderScanHistory.filterRescanned"), "Scanned again");
+  setLocale("id");
+  assert.strictEqual(t("loaderScanHistory.deleteSelected", { count: "2" }), "Hapus terpilih (2)");
+  assert.ok(t("loaderScanHistory.deleteDoneSkipped", { count: "1", skipped: "1" }).includes("dilewati"));
   setLocale("en");
 });
 

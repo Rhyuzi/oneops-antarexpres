@@ -81,6 +81,7 @@ retried.
 | `scan_resi.export` | export the scanned resi as Excel (TEMPLATE 3PL format) |
 | `scan_resi.delete` | delete scanned resi that are **already processed** from the scan list |
 | `scan_resi.delete_unprocessed` | delete scanned resi that are **not processed yet** (wrong scan) from the scan list (migration 029) |
+| `scan_resi.history` | **Riwayat scan resi**: scans of past dates for the operational recap (migration 030; not for leader hub by default) |
 | `master_data.view` / `.manage` / `.audit` | read / change / audit the reference data — see [MASTER-DATA.md](MASTER-DATA.md) |
 
 **The 3PL Loader never changes reference data.** All create / edit / delete /
@@ -482,6 +483,36 @@ have not.
    read at runtime). Resi from the scan; the other columns from the row stored
    when Loader Kodepos processed it (so a not-processed resi only has `Resi`);
    the phone columns and anything unknown stay empty.
+8. **Riwayat scan resi** (`scan_resi.history`, migration 030) —
+   `/ops/kodepos-loader/scan/history`, menu *Riwayat scan resi* and a button on
+   the scan page. Every scanned resi of a **date range** (past days included,
+   at most 92 days; quick ranges *Hari ini*, *Kemarin*, *7 / 30 hari
+   terakhir*), filters **wilayah**, **cabang**, **status** (*Semua*, *Sudah
+   diproses*, *Belum diproses*, *Scan ulang* = scanned more than once) and a
+   **resi search**. Each row: resi, operational date, scan time, wilayah ›
+   cabang (*Selesai* when finished), status, operator, Loader Kodepos
+   processing. Summary for the filter: scanned, processed, not processed,
+   scanned again, number of operations (cabang × date). **Export Excel**
+   (needs `scan_resi.export` too) = the whole filtered list in the TEMPLATE
+   3PL format. The list refreshes every 30 s while today is in the range, and
+   right away when the scan page in another tab saves a scan
+   (`src/lib/scanSync.ts`, localStorage event).
+   **Delete** works here too, with the same keys as the scan page: a trash
+   button per row (with confirmation) on *Sudah diproses* rows for
+   `scan_resi.delete` and on *Belum diproses* rows for
+   `scan_resi.delete_unprocessed`, plus checkboxes and *Hapus terpilih (n)*
+   for the ticked rows of the page — rows of different dates / cabang in one
+   action. The page sends one existing per-batch delete request per batch +
+   kind (`planHistoryDelete` in `src/lib/loaderScan.ts`), so the server rules,
+   the leader hub scope (403 outside it) and the audit rows
+   (`loader.scan_items_deleted` / `loader.scan_unprocessed_deleted`) are the
+   same; a row whose state changed in the meantime is skipped and reported.
+   Roles: migration 030 grants it to every role that already has
+   `scan_resi.view` **except `leader_hub`** (a leader hub scans today and
+   does not get the history menu). If a Super Admin grants it to a leader hub
+   anyway, the list stays limited to the account's wilayah (+ cabang); a
+   filter outside it returns nothing. Invalid scans (not 12 digits) are
+   refused before they are stored, so they never appear in the history.
 
 API (`server/routes/loaderScan.js`, mount `/api/loader-scan`, `scan_resi.view`):
 
@@ -495,11 +526,14 @@ API (`server/routes/loaderScan.js`, mount `/api/loader-scan`, `scan_resi.view`):
 | GET | `/batches/:id/export?status=…` → .xlsx | `scan_resi.export` |
 | POST | `/batches/:id/delete-processed` `{ itemIds?: number[] }` (none = all processed) → `{ deleted, skipped, batch }` | `scan_resi.delete` |
 | POST | `/batches/:id/delete-unprocessed` `{ itemIds?: number[] }` (none = all not processed) → `{ deleted, skipped, batch }` | `scan_resi.delete_unprocessed` |
+| GET | `/history?dateFrom&dateTo&wilayahId&kotaId&status=all\|processed\|unprocessed\|rescanned&q&page&pageSize` → `{ summary, total, items[] }` (dates default to today; range ≤ 92 days → else 400 `DATE_RANGE` / `DATE_RANGE_TOO_LONG`; narrowed to the leader hub scope) | `scan_resi.history` |
+| GET | `/history/export?…` → .xlsx TEMPLATE 3PL (≤ 50 000 rows, else 400 `TOO_MANY_ROWS`) | `scan_resi.history` + `scan_resi.export` |
 
 Audit Trail (module 3PL Loader): `loader.scan_recorded` (one row per request,
 counts + up to 20 resi), `loader.scan_closed`, `loader.scan_reopened`,
 `loader.scan_exported`, `loader.scan_items_deleted` (count + up to 20 resi),
 `loader.scan_unprocessed_deleted` (same, for not processed resi),
+`loader.scan_history_exported` (date range, wilayah / cabang, status, rows),
 `loader.scan_denied` (outside the leader hub
 scope); `loader.process` and `loader.job_completed` carry
 `scan_resi_processed` (how many of the template's resi had been scanned).
@@ -509,7 +543,8 @@ Tables: `loader_scan_batches` (one per wilayah + cabang + date),
 Rollback: `027_rollback.sql`.
 
 Tests: `tests/test-loader-scan.js` (in `npm test`), `tests/live-loader-scan.test.js`
-(local DB, includes a real `/api/loader/process` run), `tests/e2e-loader-scan.mjs`
+(local DB, includes a real `/api/loader/process` run), `tests/live-scan-history.test.js`
+(local DB: past dates, filters, scope, export, permissions), `tests/e2e-loader-scan.mjs`
 (browser). The loader live tests remove the processed marks they create.
 
 ## Tests

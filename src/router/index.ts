@@ -82,6 +82,13 @@ const routes = [
         meta: { titleKey: 'nav.loaderScan', permission: 'scan_resi.view' },
       },
       {
+        // Needs scan_resi.view too (the API mount); the page checks history.
+        path: 'kodepos-loader/scan/history',
+        name: 'loader-scan-history',
+        component: () => import('../views/LoaderScanHistoryView.vue'),
+        meta: { titleKey: 'nav.loaderScanHistory', permission: 'scan_resi.history' },
+      },
+      {
         path: 'incentive',
         name: 'incentive',
         component: () => import('../views/IncentiveView.vue'),

@@ -1,6 +1,6 @@
 /** 3PL Loader → Scan resi API client (server/routes/loaderScan.js). */
 import axios from 'axios'
-import type { ScanScope, WilayahScanOption } from './loaderScan'
+import { planHistoryDelete, type ScanScope, type WilayahScanOption } from './loaderScan'
 
 export type ScanStatusFilter = 'all' | 'processed' | 'unprocessed'
 export interface ScanCounts { total: number; processed: number; unprocessed: number; rescanned: number }
@@ -69,9 +69,13 @@ export async function listScanItems(
 
 /** Excel in the TEMPLATE 3PL format; the server names the file. */
 export async function exportScan(batchId: number, status: ScanStatusFilter): Promise<void> {
+  await downloadXlsx(`/api/loader-scan/batches/${batchId}/export`, { status }, `3PL-${batchId}.xlsx`)
+}
+
+async function downloadXlsx(url: string, params: Record<string, unknown>, fallbackName: string): Promise<void> {
   let resp
   try {
-    resp = await axios.get(`/api/loader-scan/batches/${batchId}/export`, { params: { status }, responseType: 'blob' })
+    resp = await axios.get(url, { params, responseType: 'blob' })
   } catch (err) {
     const e = err as { response?: { data?: unknown } }
     if (e.response?.data instanceof Blob) {
@@ -82,15 +86,57 @@ export async function exportScan(batchId: number, status: ScanStatusFilter): Pro
   }
   const cd = String(resp.headers['content-disposition'] || '')
   const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)
-  const filename = star ? decodeURIComponent(star[1]) : `3PL-${batchId}.xlsx`
-  const url = URL.createObjectURL(resp.data as Blob)
+  const filename = star ? decodeURIComponent(star[1]) : fallbackName
+  const href = URL.createObjectURL(resp.data as Blob)
   const a = document.createElement('a')
-  a.href = url
+  a.href = href
   a.download = filename
   document.body.appendChild(a)
   a.click()
   a.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  window.setTimeout(() => URL.revokeObjectURL(href), 10_000)
+}
+
+// -- history (scan_resi.history) ---------------------------------------------------------
+export type ScanHistoryStatus = 'all' | 'processed' | 'unprocessed' | 'rescanned'
+export interface ScanHistoryQuery {
+  dateFrom: string
+  dateTo: string
+  wilayahId?: number | null
+  kotaId?: number | null
+  status: ScanHistoryStatus
+  q?: string
+}
+export interface ScanHistorySummary { total: number; processed: number; unprocessed: number; rescanned: number; batches: number }
+export interface ScanHistoryItem extends ScanItem {
+  date: string
+  batchId: number
+  batchStatus: 'open' | 'closed'
+  wilayah: string
+  cabang: string
+}
+export interface ScanHistoryPage {
+  today: string
+  summary: ScanHistorySummary
+  total: number
+  page: number
+  pageSize: number
+  items: ScanHistoryItem[]
+}
+/** Query params without empty filters. */
+export function historyParams(q: ScanHistoryQuery): Record<string, string | number> {
+  const out: Record<string, string | number> = { dateFrom: q.dateFrom, dateTo: q.dateTo, status: q.status }
+  if (q.wilayahId) out.wilayahId = q.wilayahId
+  if (q.kotaId) out.kotaId = q.kotaId
+  if (q.q && q.q.trim()) out.q = q.q.trim()
+  return out
+}
+export async function getScanHistory(q: ScanHistoryQuery, page = 1, pageSize = 50): Promise<ScanHistoryPage> {
+  return (await axios.get('/api/loader-scan/history', { params: { ...historyParams(q), page, pageSize } })).data
+}
+/** Excel (TEMPLATE 3PL) of the whole filtered history; the server names the file. */
+export async function exportScanHistory(q: ScanHistoryQuery): Promise<void> {
+  await downloadXlsx('/api/loader-scan/history/export', historyParams(q), '3PL-riwayat.xlsx')
 }
 /** Remove ALREADY processed resi from the scan list (all of them when itemIds is left out). */
 export async function deleteProcessedItems(batchId: number, itemIds?: number[]): Promise<{ deleted: number; skipped: number; batch: ScanBatch }> {
@@ -99,4 +145,25 @@ export async function deleteProcessedItems(batchId: number, itemIds?: number[]):
 /** Remove NOT processed resi (wrong scans) from the scan list (all of them when itemIds is left out). */
 export async function deleteUnprocessedItems(batchId: number, itemIds?: number[]): Promise<{ deleted: number; skipped: number; batch: ScanBatch }> {
   return (await axios.post(`/api/loader-scan/batches/${batchId}/delete-unprocessed`, itemIds ? { itemIds } : {})).data
+}
+
+/**
+ * Delete chosen history rows (any batch / date): one existing per-batch
+ * delete request per batch + kind (lib/loaderScan.ts planHistoryDelete).
+ * deleted / skipped are summed; a refused batch (403 scope, …) throws after
+ * the earlier ones went through, so the caller reloads in every case.
+ */
+export async function deleteHistoryItems(
+  rows: ReadonlyArray<{ id: number; batchId: number; state: 'processed' | 'unprocessed' }>,
+  can: { processed: boolean; unprocessed: boolean }
+): Promise<{ deleted: number; skipped: number }> {
+  const plan = planHistoryDelete(rows, can)
+  let deleted = 0
+  let skipped = plan.skipped
+  for (const c of plan.calls) {
+    const r = c.kind === 'processed' ? await deleteProcessedItems(c.batchId, c.itemIds) : await deleteUnprocessedItems(c.batchId, c.itemIds)
+    deleted += r.deleted
+    skipped += r.skipped
+  }
+  return { deleted, skipped }
 }

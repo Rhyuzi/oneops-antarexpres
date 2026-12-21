@@ -269,6 +269,13 @@ const PERMISSIONS = [
     action: "delete",
     description: "Remove scanned resi that are not processed yet in the Loader Kodepos (wrong scan) from the scan list",
   },
+  {
+    key: "scan_resi.history",
+    module: "scan_resi",
+    feature: "Scan history",
+    action: "view",
+    description: "Open the scan history of past dates (date range, wilayah, cabang, status, resi search); export needs Export scanned resi too",
+  },
 
   // --- Master Data: loader reference data (gerai/HUB, Kota_Tujuan → wilayah, kodepos)
   // The 3PL Loader only READS these (loader.view); every change happens here.

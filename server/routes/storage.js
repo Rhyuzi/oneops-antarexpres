@@ -98,6 +98,8 @@ const FOLDER_SELECT = `
     FROM storage_folders f
     LEFT JOIN users uc ON uc.id = f.created_by`;
 
+const { listScope, descendantIds, folderPath } = require("../storageListScope");
+
 const FILE_SELECT = `
   SELECT fl.id, fl.folder_id, fl.file_name, fl.original_name, fl.mime_type, fl.delete_approval,
          fl.file_extension, fl.file_size, fl.storage_provider, fl.bucket_name,
@@ -1283,7 +1285,8 @@ router.put("/folders/:id/permissions", async (req, res) => {
 // GET /api/storage/files?folderId=&search=&page=&pageSize=&sort=&order=
 router.get("/files", async (req, res) => {
   try {
-    const { folderId, search = "" } = req.query;
+    const { folderId } = req.query;
+    const search = String(req.query.search === undefined || req.query.search === null ? "" : req.query.search).trim();
     const page = Math.max(1, Number(req.query.page) || 1);
     const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 50));
     const sort = String(req.query.sort || "created_at");
@@ -1301,24 +1304,30 @@ router.get("/files", async (req, res) => {
     const where = ["fl.deleted_at IS NULL"];
     const params = [];
 
-    if (folderId === "root" || folderId === undefined || folderId === "") {
-      // Root listing = only files directly in viewable root folders
-      const visibleFolders = await query(
-        "SELECT id FROM storage_folders WHERE deleted_at IS NULL"
-      );
-      const vis = await filterFoldersByView(
-        req.user,
-        visibleFolders.map((f) => ({ id: Number(f.id) }))
-      );
-      const rootVis = vis.map((f) => f.id);
-      if (!rootVis.length) return res.json({ ok: true, files: [], total: 0, page, pageSize });
-      where.push(`fl.folder_id IN (${rootVis.map(() => "?").join(",")})`);
-      params.push(...rootVis);
-    } else {
+    // Which folders this listing covers (server/storageListScope.js): All folders without
+    // a search lists no files (each file lives in a folder); a folder lists only its own
+    // files; a search reaches every viewable folder (All folders) or the folder's sub-tree.
+    const scope = listScope(folderId, search);
+    const empty = { ok: true, files: [], total: 0, page, pageSize, capabilities: null, scope };
+    let allFolders = null;
+    if (scope === "none") return res.json(empty);
+    if (scope === "folder") {
       const fid = Number(folderId);
       await authorizeFolder(req.user, fid, "can_view");
       where.push("fl.folder_id = ?");
       params.push(fid);
+    } else {
+      allFolders = await query("SELECT id, parent_id, name FROM storage_folders WHERE deleted_at IS NULL");
+      let candidates = allFolders.map((f) => Number(f.id));
+      if (scope === "folder_tree") {
+        const fid = Number(folderId);
+        await authorizeFolder(req.user, fid, "can_view");
+        candidates = [fid, ...descendantIds(allFolders, fid)];
+      }
+      const vis = (await filterFoldersByView(req.user, candidates.map((id) => ({ id })))).map((f) => Number(f.id));
+      if (!vis.length) return res.json(empty);
+      where.push(`fl.folder_id IN (${vis.map(() => "?").join(",")})`);
+      params.push(...vis);
     }
 
     if (search) {
@@ -1343,22 +1352,24 @@ router.get("/files", async (req, res) => {
       [...params, pageSize, (page - 1) * pageSize]
     );
 
-    // Capabilities for the folder (single chain) for UI affordances.
-    const capsFolderId = files.length ? Number(files[0].folder_id) : null;
-    let capabilities = null;
-    if (capsFolderId) {
-      const chain = await getFolderChain(capsFolderId);
-      const [rolesById, rows] = await Promise.all([getRolesById(), getPermissionsForChain(chain)]);
-      const perms = computeFolderPermissions(req.user.roles, chain, rows, rolesById);
-      capabilities = {
+    // Capabilities per folder of the result: a search can span several folders with
+    // different rights, so every file carries its own folder's (UI affordances only —
+    // each action is authorized again). `capabilities` = the listed folder's / the first's.
+    const rolesById = await getRolesById();
+    const capsByFolder = new Map();
+    for (const fid of new Set(files.map((f) => Number(f.folder_id)))) {
+      const chain = await getFolderChain(fid);
+      const perms = computeFolderPermissions(req.user.roles, chain, await getPermissionsForChain(chain), rolesById);
+      capsByFolder.set(fid, {
         can_download: perms.can_download,
         can_preview: perms.can_preview,
         can_rename: perms.can_rename,
         can_move: perms.can_move,
         can_delete: perms.can_delete,
         can_upload: perms.can_upload,
-      };
+      });
     }
+    const capabilities = files.length ? capsByFolder.get(Number(files[0].folder_id)) : null;
 
     // Delete approval per file: own rule, else the folder's effective rule.
     const folderRule = new Map();
@@ -1370,11 +1381,15 @@ router.get("/files", async (req, res) => {
         version_count: Number(f.version_count),
         delete_approval: f.delete_approval === null || f.delete_approval === undefined ? null : Number(f.delete_approval),
         delete_approval_effective: deleteApproval.effectiveFileRule(f.delete_approval, folderRule.get(Number(f.folder_id))),
+        capabilities: capsByFolder.get(Number(f.folder_id)),
+        // Search results come from several folders: say where each one is.
+        ...(allFolders ? { folder_path: folderPath(allFolders, f.folder_id) } : {}),
       })),
       total: Number(total),
       page,
       pageSize,
       capabilities,
+      scope,
     });
   } catch (err) {
     return fail(res, err, err.status === 403 ? 403 : 500);

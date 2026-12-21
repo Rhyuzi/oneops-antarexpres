@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FolderPlus,
   Folder,
+  FolderOpen,
   Grid3X3,
   HardDrive,
   List,
@@ -61,6 +62,7 @@ import {
   type SelectionState,
 } from '../lib/selection'
 import { collectDataTransfer, type LocalEntry } from '../lib/localDrop'
+import { fileCapsOf, foldersInView, listingState } from '../lib/dwListing'
 import { foldersNeedingReferensi, type DropFolder } from '../lib/dropReferensi'
 import { isRenameShortcut, isTypingTarget, renameKey } from '../lib/rename'
 import { useAsyncAction, useKeyedActions } from '../composables/useAsyncAction'
@@ -191,12 +193,23 @@ const canCreateFolder = computed(() => {
 /** Data Warrior permissions are managed by Super Admin only (backend: 403 for others). */
 const canManagePerms = computed(() => !isRoot.value && auth.isSuperAdmin)
 
-const visibleFolders = computed(() => {
-  if (isRoot.value) return store.state.folders.filter((f) => f.parent_id === null)
-  return store.childrenOf(Number(store.state.currentFolderId))
-})
+// Folder cards: children of the current place; while searching, the matching folders of
+// its whole context (lib/dwListing.ts). Files follow the same scope on the server.
+const visibleFolders = computed(() => foldersInView(store.state.folders, store.state.currentFolderId, store.state.search))
 
 const fileCaps = computed(() => store.state.capabilities)
+/** A file's own rights (search results come from folders with different rights). */
+const capsOf = (file: StorageFile) => fileCapsOf(file, fileCaps.value)
+const listing = computed(() =>
+  listingState({
+    current: store.state.currentFolderId,
+    search: store.state.search,
+    folders: visibleFolders.value.length,
+    files: store.state.files.length,
+  })
+)
+const EMPTY_TEXT = { noSearchResults: 'storage.noSearchResults', emptyRoot: 'storage.emptyRoot', emptyFolder: 'storage.emptyFolder' } as const
+const HINT_TEXT = { pickFolder: 'storage.pickFolderHint', noFilesHere: 'storage.noFilesHere' } as const
 
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(store.state.filesTotal / store.state.filesPageSize))
@@ -257,7 +270,7 @@ const selectedFiles = computed(() => store.state.files.filter((f) => isSelected(
 const selectionCan = (cap: 'can_download' | 'can_move' | 'can_delete') =>
   selectedKeys.value.length > 0 &&
   selectedFolders.value.every((f) => f.permissions[cap]) &&
-  (!selectedFiles.value.length || Boolean(fileCaps.value?.[cap]))
+  selectedFiles.value.every((f) => Boolean(capsOf(f)?.[cap]))
 const canBulkDownload = computed(() => selectionCan('can_download'))
 const canBulkMove = computed(() => selectionCan('can_move'))
 const canBulkDelete = computed(() => selectionCan('can_delete'))
@@ -536,7 +549,7 @@ function onRenameKey(e: KeyboardEvent): void {
   const id = Number(found.key.split(':')[1])
   const folder = found.key.startsWith('folder:') ? visibleFolders.value.find((f) => f.id === id) : undefined
   const file = folder ? undefined : store.state.files.find((f) => f.id === id)
-  if (folder ? !folder.permissions.can_rename : !fileCaps.value?.can_rename) {
+  if (folder ? !folder.permissions.can_rename : !(file && capsOf(file)?.can_rename)) {
     store.toast('error', t('storage.renameNotAllowed'))
     return
   }
@@ -934,10 +947,10 @@ function folderMenuId(f: StorageFolder): string {
             {{ localizeMessage(store.state.filesError) }}
           </div>
 
-          <div v-else-if="!visibleFolders.length && !store.state.files.length" class="flex flex-1 flex-col items-center justify-center py-16 text-center">
+          <div v-else-if="listing.empty" class="flex flex-1 flex-col items-center justify-center py-16 text-center" data-testid="dw-empty" :data-empty="listing.empty">
             <PackageOpen :size="40" class="text-slate-300" />
             <p class="mt-3 text-sm text-slate-500">
-              {{ store.state.search ? t('storage.noSearchResults') : t('storage.emptyFolder') }}
+              {{ t(EMPTY_TEXT[listing.empty]) }}
             </p>
             <p v-if="dropAllowed && !store.state.search" class="mt-1 text-xs text-slate-400">
               {{ t('storage.dropHint') }}
@@ -1046,7 +1059,7 @@ function folderMenuId(f: StorageFolder): string {
                   <Folder :size="26" class="shrink-0 text-amber-500" />
                   <div class="min-w-0 flex-1">
                     <p class="flex items-center gap-1 truncate text-sm font-semibold text-slate-800">
-                      <span class="truncate">{{ folder.name }}</span>
+                     <span class="truncate">{{ folder.name }}</span>
                       <ShieldAlert v-if="folder.delete_approval_effective" :size="13" class="shrink-0 text-amber-600" :aria-label="t('storage.deleteRuleBadge')" data-testid="protected-badge" />
                     </p>
                     <p class="text-xs text-slate-400">
@@ -1254,6 +1267,11 @@ function folderMenuId(f: StorageFolder): string {
               </div>
             </div>
 
+            <!-- Folders but no files to show here: say where the files are -->
+            <p v-if="listing.filesHint" class="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-center text-sm text-slate-400" data-testid="dw-files-hint" :data-hint="listing.filesHint">
+              {{ t(HINT_TEXT[listing.filesHint]) }}
+            </p>
+
             <!-- Files section -->
             <div v-if="store.state.files.length">
               <p class="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -1300,6 +1318,9 @@ function folderMenuId(f: StorageFolder): string {
                       </p>
                     </div>
                   </div>
+                  <p v-if="file.folder_path" class="flex items-center gap-1 truncate text-xs text-indigo-600" :title="file.folder_path" data-testid="file-folder-path">
+                    <FolderOpen :size="12" class="shrink-0" /> <span class="truncate">{{ file.folder_path }}</span>
+                  </p>
                   <p class="truncate text-xs text-slate-400">
                     {{ file.uploaded_by_name || '—' }} · {{ formatDate(file.created_at) }}
                   </p>
@@ -1325,14 +1346,14 @@ function folderMenuId(f: StorageFolder): string {
                       <CheckSquare :size="15" /> {{ t('storage.menuSelect') }}
                     </button>
                     <button
-                      v-if="fileCaps?.can_preview"
+                      v-if="capsOf(file)?.can_preview"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
                       @click="previewFile = file"
                     >
                       <FileIcon :extension="file.file_extension" :size="15" /> {{ t('storage.preview') }}
                     </button>
                     <LoadingButton
-                      v-if="fileCaps?.can_download"
+                      v-if="capsOf(file)?.can_download"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                       :spinner-size="15"
                       :loading-text="t('common.preparing')"
@@ -1342,7 +1363,7 @@ function folderMenuId(f: StorageFolder): string {
                       <Upload :size="15" class="rotate-180" /> {{ t('storage.download') }}
                     </LoadingButton>
                     <button
-                      v-if="fileCaps?.can_rename"
+                      v-if="capsOf(file)?.can_rename"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                       :disabled="fileOps.isBusy(file.id)"
                       @click="closeAllMenus(); fileRenameTarget = file"
@@ -1350,7 +1371,7 @@ function folderMenuId(f: StorageFolder): string {
                       <Pencil :size="15" /> {{ t('common.rename') }}
                     </button>
                     <button
-                      v-if="fileCaps?.can_move"
+                      v-if="capsOf(file)?.can_move"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                       :disabled="fileOps.isBusy(file.id)"
                       @click="fileMoveTarget = file"
@@ -1366,7 +1387,7 @@ function folderMenuId(f: StorageFolder): string {
                       <ShieldAlert :size="15" /> {{ t('storage.deleteRule') }}
                     </button>
                     <LoadingButton
-                      v-if="fileCaps?.can_delete"
+                      v-if="capsOf(file)?.can_delete"
                       class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-rose-600 hover:bg-rose-50"
                       :spinner-size="15"
                       :loading="fileOps.isPending(file.id, 'delete')"
@@ -1421,8 +1442,13 @@ function folderMenuId(f: StorageFolder): string {
                             @dblclick.stop
                           />
                           <FileIcon :extension="file.file_extension" />
-                          <span class="max-w-[280px] truncate font-medium text-slate-800" :title="file.file_name">
-                            {{ file.file_name }}
+                          <span class="min-w-0">
+                            <span class="block max-w-[280px] truncate font-medium text-slate-800" :title="file.file_name">
+                              {{ file.file_name }}
+                            </span>
+                            <span v-if="file.folder_path" class="flex max-w-[280px] items-center gap-1 truncate text-xs text-indigo-600" :title="file.folder_path" data-testid="file-folder-path">
+                              <FolderOpen :size="12" class="shrink-0" /> <span class="truncate">{{ file.folder_path }}</span>
+                            </span>
                           </span>
                           <ShieldAlert v-if="file.delete_approval_effective" :size="13" class="shrink-0 text-amber-600" :aria-label="t('storage.deleteRuleBadge')" data-testid="protected-badge" />
                         </div>
@@ -1455,14 +1481,14 @@ function folderMenuId(f: StorageFolder): string {
                             <CheckSquare :size="15" /> {{ t('storage.menuSelect') }}
                           </button>
                           <button
-                            v-if="fileCaps?.can_preview"
+                            v-if="capsOf(file)?.can_preview"
                             class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
                             @click="previewFile = file"
                           >
                             {{ t('storage.preview') }}
                           </button>
                           <LoadingButton
-                            v-if="fileCaps?.can_download"
+                            v-if="capsOf(file)?.can_download"
                             class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                             :spinner-size="15"
                             :loading-text="t('common.preparing')"
@@ -1472,7 +1498,7 @@ function folderMenuId(f: StorageFolder): string {
                             {{ t('storage.download') }}
                           </LoadingButton>
                           <button
-                            v-if="fileCaps?.can_rename"
+                            v-if="capsOf(file)?.can_rename"
                             class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                             :disabled="fileOps.isBusy(file.id)"
                             @click="closeAllMenus(); fileRenameTarget = file"
@@ -1480,7 +1506,7 @@ function folderMenuId(f: StorageFolder): string {
                             {{ t('common.rename') }}
                           </button>
                           <button
-                            v-if="fileCaps?.can_move"
+                            v-if="capsOf(file)?.can_move"
                             class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-slate-700 hover:bg-slate-50"
                             :disabled="fileOps.isBusy(file.id)"
                             @click="fileMoveTarget = file"
@@ -1496,7 +1522,7 @@ function folderMenuId(f: StorageFolder): string {
                             {{ t('storage.deleteRule') }}
                           </button>
                           <LoadingButton
-                            v-if="fileCaps?.can_delete"
+                            v-if="capsOf(file)?.can_delete"
                             class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 text-rose-600 hover:bg-rose-50"
                             :spinner-size="15"
                             :loading="fileOps.isPending(file.id, 'delete')"

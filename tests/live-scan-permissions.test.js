@@ -21,7 +21,7 @@ const { query, pool } = require("../server/db");
 const BASE = new URL(process.env.BASE_URL || `http://localhost:${config.port}`);
 const COOKIE = config.session.cookieName;
 const SUFFIX = Date.now().toString(36);
-const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed"];
+const KEYS = ["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete", "scan_resi.delete_unprocessed", "scan_resi.history"];
 
 function request(method, p, { cookie, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -93,6 +93,7 @@ async function main() {
   const probe = async () => {
     const out = {};
     out.options = (await request("GET", "/api/loader-scan/options", { cookie: U })).status;
+    out.history = (await request("GET", "/api/loader-scan/history", { cookie: U })).status;
     const sc = await request("POST", "/api/loader-scan/scan", { cookie: U, body: { ...ctx, resi: [`99${String(Date.now()).slice(-10)}`] } });
     out.scan = sc.status;
     if (sc.json && sc.json.batch) batchId = sc.json.batch.id;
@@ -105,7 +106,7 @@ async function main() {
   };
 
   try {
-    await test("Access Management lists module 'Scan Resi 3PL' with view / scan / export / delete / delete_unprocessed (like every module)", async () => {
+    await test("Access Management lists module 'Scan Resi 3PL' with view / scan / export / delete / delete_unprocessed / history (like every module)", async () => {
       const r = await request("GET", `/api/access-management/roles/${roleId}/permissions`, { cookie: S });
       assert.strictEqual(r.status, 200);
       const mine = r.json.registry.filter((p) => p.module === "scan_resi");
@@ -126,13 +127,13 @@ async function main() {
 
     await test("role without Scan permissions: blocked everywhere (403), nothing in /me", async () => {
       assert.deepStrictEqual(await mePerms(), []);
-      assert.deepStrictEqual(await probe(), { options: 403, scan: 403, items: 403, export: 403, delete: 403 });
+      assert.deepStrictEqual(await probe(), { options: 403, history: 403, scan: 403, items: 403, export: 403, delete: 403 });
     });
 
     await test("grant scan_resi.view only → page + recap, but scan / export / delete stay 403; change audited", async () => {
       assert.strictEqual((await grant(["scan_resi.view"])).status, 200);
       assert.deepStrictEqual(await mePerms(), ["scan_resi.view"]);
-      assert.deepStrictEqual(await probe(), { options: 200, scan: 403, items: 200, export: 403, delete: 403 });
+      assert.deepStrictEqual(await probe(), { options: 200, history: 403, scan: 403, items: 200, export: 403, delete: 403 });
       const [a] = await query("SELECT metadata FROM storage_audit_logs WHERE action = 'role.permissions.update' AND entity_id = ? ORDER BY id DESC LIMIT 1", [roleId]);
       const m = typeof a.metadata === "string" ? JSON.parse(a.metadata) : a.metadata;
       const d = m.details || m;
@@ -141,13 +142,23 @@ async function main() {
 
     await test("+ scan_resi.scan → scanning allowed; export / delete still 403", async () => {
       assert.strictEqual((await grant(["scan_resi.view", "scan_resi.scan"])).status, 200);
-      assert.deepStrictEqual(await probe(), { options: 200, scan: 200, items: 200, export: 403, delete: 403 });
+      assert.deepStrictEqual(await probe(), { options: 200, history: 403, scan: 200, items: 200, export: 403, delete: 403 });
     });
 
-    await test("all four → export + delete allowed", async () => {
+    await test("+ scan_resi.history → history of past dates allowed (scan / export unchanged)", async () => {
+      assert.strictEqual((await grant(["scan_resi.view", "scan_resi.history"])).status, 200);
+      const p = await probe();
+      assert.deepStrictEqual([p.options, p.history, p.scan, p.export], [200, 200, 403, 403]);
+      const yesterday = new Date(Date.now() + 7 * 3600 * 1000 - 86400000).toISOString().slice(0, 10);
+      const r = await request("GET", `/api/loader-scan/history?dateFrom=${yesterday}&dateTo=${yesterday}`, { cookie: U });
+      assert.deepStrictEqual([r.status, typeof r.json.summary.total], [200, "number"]);
+      assert.strictEqual((await request("GET", `/api/loader-scan/history/export?dateFrom=${yesterday}`, { cookie: U })).status, 403, "export key needed");
+    });
+
+    await test("every scan key → export + delete + history allowed", async () => {
       assert.strictEqual((await grant(KEYS)).status, 200);
       assert.deepStrictEqual((await mePerms()).sort(), [...KEYS].sort());
-      assert.deepStrictEqual(await probe(), { options: 200, scan: 200, items: 200, export: 200, delete: 200 });
+      assert.deepStrictEqual(await probe(), { options: 200, history: 200, scan: 200, items: 200, export: 200, delete: 200 });
     });
 
     await test("scan_resi.scan without view → still blocked (the page itself needs view)", async () => {
@@ -158,7 +169,7 @@ async function main() {
 
     await test("revoke everything → blocked again on the next request (same session)", async () => {
       assert.strictEqual((await grant([])).status, 200);
-      assert.deepStrictEqual(await probe(), { options: 403, scan: 403, items: 403, export: 403, delete: 403 });
+      assert.deepStrictEqual(await probe(), { options: 403, history: 403, scan: 403, items: 403, export: 403, delete: 403 });
     });
 
     await test("only super_admin manages permissions: the test user gets 403 on Access Management", async () => {
