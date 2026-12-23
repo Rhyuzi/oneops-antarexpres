@@ -265,7 +265,7 @@ async function createRequest({ user, kind, target }) {
   const payload = { name, path, kind, actor: user.full_name || user.username, files: files.length, folders: folderCount };
   const notified = await notify(admins.map((a) => a.id), "delete_requested", request.id, payload);
   await email(admins, () => ({
-    subject: `OneOps: delete approval needed — ${name}`,
+    subject: `AX Core: delete approval needed — ${name}`,
     title: "A delete is waiting for your approval",
     lines: [
       `${payload.actor} asked to delete the ${kind} "${name}".`,
@@ -339,7 +339,7 @@ async function informRequester(reqRow, type, user, note) {
   if (requester) {
     const approved = type === "delete_approved";
     await email([requester], () => ({
-      subject: `OneOps: delete ${approved ? "approved" : "rejected"} — ${reqRow.target_name}`,
+      subject: `AX Core: delete ${approved ? "approved" : "rejected"} — ${reqRow.target_name}`,
       title: approved ? "Your delete request was approved" : "Your delete request was rejected",
       lines: [
         `${payload.actor} ${approved ? "approved" : "rejected"} the deletion of the ${reqRow.target_type} "${reqRow.target_name}".`,

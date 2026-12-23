@@ -112,7 +112,7 @@ const PW_FIELDS: Array<{ key: 'current' | 'next' | 'confirm'; label: MessageKey;
   <div class="mx-auto max-w-3xl space-y-4">
     <div>
       <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
-        <UserCircle2 :size="22" class="text-indigo-600" /> {{ t('account.title') }}
+        <UserCircle2 :size="22" class="text-brand-600" /> {{ t('account.title') }}
       </h1>
       <p class="text-sm text-slate-500">{{ t('account.subtitle') }}</p>
     </div>
@@ -153,14 +153,14 @@ const PW_FIELDS: Array<{ key: 'current' | 'next' | 'confirm'; label: MessageKey;
 
     <!-- Roles: read-only list + Switch Role -->
     <section class="card space-y-3 p-5">
-      <h2 class="section-title flex items-center gap-2"><ShieldCheck :size="18" class="text-indigo-600" /> {{ t('account.rolesTitle') }}</h2>
+      <h2 class="section-title flex items-center gap-2"><ShieldCheck :size="18" class="text-brand-600" /> {{ t('account.rolesTitle') }}</h2>
       <p class="text-sm text-slate-500">{{ t('account.rolesHint') }}</p>
       <div class="flex flex-wrap gap-2">
         <span
           v-for="r in authStore.assignedRoles"
           :key="r"
           class="chip capitalize"
-          :class="authStore.activeRole === r || !authStore.activeRole ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500'"
+          :class="authStore.activeRole === r || !authStore.activeRole ? 'bg-brand-100 text-brand-700' : 'bg-slate-100 text-slate-500'"
         >
           {{ roleName(r) }}
         </span>
@@ -175,7 +175,7 @@ const PW_FIELDS: Array<{ key: 'current' | 'next' | 'confirm'; label: MessageKey;
 
     <!-- Password -->
     <form class="card space-y-4 p-5" novalidate @submit.prevent="changePassword.run()">
-      <h2 class="section-title flex items-center gap-2"><KeyRound :size="18" class="text-indigo-600" /> {{ t('account.pwTitle') }}</h2>
+      <h2 class="section-title flex items-center gap-2"><KeyRound :size="18" class="text-brand-600" /> {{ t('account.pwTitle') }}</h2>
       <p class="text-sm text-slate-500">{{ t('account.pwHint') }}</p>
       <div class="grid gap-4 sm:grid-cols-3">
         <div v-for="f in PW_FIELDS" :key="f.key">

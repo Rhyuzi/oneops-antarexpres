@@ -154,7 +154,7 @@ function downloadInvalid(): void {
           </details>
 
           <div class="flex flex-wrap items-center gap-2">
-            <button v-for="f in (['all', 'valid', 'invalid'] as const)" :key="f" type="button" class="rounded-full border px-3 py-1 text-xs font-medium" :class="filter === f ? 'border-indigo-200 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" :data-testid="`bulk-filter-${f}`" @click="filter = f">
+            <button v-for="f in (['all', 'valid', 'invalid'] as const)" :key="f" type="button" class="rounded-full border px-3 py-1 text-xs font-medium" :class="filter === f ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" :data-testid="`bulk-filter-${f}`" @click="filter = f">
               {{ t(`employees.bulk.filter.${f}` as MessageKey) }}
             </button>
             <button v-if="invalidRows.length" type="button" class="btn btn-ghost ml-auto px-3 py-1 text-xs" data-testid="bulk-download-invalid" @click="downloadInvalid">

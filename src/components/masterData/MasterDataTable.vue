@@ -264,7 +264,7 @@ onMounted(() => {
               <span v-if="row.updated_by" class="block text-slate-400">{{ row.updated_by }}</span>
             </td>
             <td v-if="canManage" class="whitespace-nowrap px-3 py-2 text-right">
-              <button type="button" class="rounded p-1.5 text-slate-400 hover:text-indigo-600" :aria-label="`${t('common.edit')} — ${entity.recordKey(row)}`" @click="openForm(row)">
+              <button type="button" class="rounded p-1.5 text-slate-400 hover:text-brand-600" :aria-label="`${t('common.edit')} — ${entity.recordKey(row)}`" @click="openForm(row)">
                 <Pencil :size="15" />
               </button>
               <LoadingButton

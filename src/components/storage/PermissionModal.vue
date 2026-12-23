@@ -118,7 +118,7 @@ const saveAction = useAsyncAction(async (): Promise<void> => {
     >
       <div class="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" data-testid="permission-modal">
         <div class="flex items-center gap-3 border-b border-slate-200 px-5 py-3.5">
-          <Shield :size="20" class="text-indigo-600" />
+          <Shield :size="20" class="text-brand-600" />
           <div class="flex-1">
             <p class="font-semibold text-slate-900">{{ t('storage.folderPermissions') }}</p>
             <p class="text-xs text-slate-400">{{ folderName }}</p>
@@ -134,7 +134,7 @@ const saveAction = useAsyncAction(async (): Promise<void> => {
           </div>
 
           <div v-else>
-            <p class="mb-4 rounded-xl bg-indigo-50 px-4 py-3 text-xs text-indigo-800">
+            <p class="mb-4 rounded-xl bg-sky-50 px-4 py-3 text-xs text-sky-800">
               {{ t('storage.permissionInfoBefore') }} <strong>{{ t('storage.permissionInfoSuper') }}</strong>
               {{ t('storage.permissionInfoAfter') }}
             </p>
@@ -173,7 +173,7 @@ const saveAction = useAsyncAction(async (): Promise<void> => {
                     <td v-for="cap in CAPS" :key="cap.key" class="px-2 py-2.5 text-center">
                       <input
                         type="checkbox"
-                        class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        class="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
                         :checked="Boolean(rowFor(role.id)[cap.key])"
                         @change="rowFor(role.id)[cap.key] = !rowFor(role.id)[cap.key] as never"
                       />

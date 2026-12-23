@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Database, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserCog, X } from 'lucide-vue-next'
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserCog, X } from 'lucide-vue-next'
 import { authStore } from '../stores/auth'
 import LoadingButton from '../components/LoadingButton.vue'
 import AccountMenu from '../components/account/AccountMenu.vue'
@@ -9,6 +9,7 @@ import { roleName, useRoleSwitch } from '../composables/useRoleSwitch'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import SidebarNav from '../components/SidebarNav.vue'
 import { buildNavSections } from '../lib/navigation'
+import { BRAND_MARK_URL } from '../lib/brand'
 import { t } from '../i18n'
 import { useAsyncAction } from '../composables/useAsyncAction'
 
@@ -74,14 +75,12 @@ const logoutAction = useAsyncAction(async (): Promise<void> => {
         collapsed && isDesktop ? 'lg:w-[76px]' : 'lg:w-64',
       ]"
     >
-      <!-- Brand -->
-      <div class="flex h-16 shrink-0 items-center gap-3 border-b border-slate-200 px-4">
-        <div class="shrink-0 rounded-xl bg-indigo-600 p-2 text-white">
-          <Database :size="20" />
-        </div>
+      <!-- Brand: AX Core mark + name / suite (display only; Data Warrior stays the first nav item) -->
+      <div class="flex h-16 shrink-0 items-center gap-3 border-b border-slate-200 px-4" data-testid="sidebar-brand">
+        <img :src="BRAND_MARK_URL" alt="" width="36" height="36" class="h-9 w-9 shrink-0 rounded-xl shadow-sm shadow-red-200" data-testid="sidebar-brand-mark" />
         <div v-if="!(collapsed && isDesktop)" class="min-w-0">
-          <p class="truncate text-sm font-bold text-slate-900">{{ t('common.appName') }}</p>
-          <p class="truncate text-xs text-slate-500">{{ t('common.company') }}</p>
+          <p class="truncate text-sm font-bold text-slate-900" data-testid="sidebar-brand-name">{{ t('common.appName') }}</p>
+          <p class="truncate text-xs text-slate-500" data-testid="sidebar-brand-suite">{{ t('common.appSuite') }}</p>
         </div>
         <button
           class="ml-auto rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 lg:hidden"
@@ -147,6 +146,7 @@ const logoutAction = useAsyncAction(async (): Promise<void> => {
         >
           <Menu :size="20" />
         </button>
+        <img :src="BRAND_MARK_URL" alt="" width="24" height="24" class="h-6 w-6 shrink-0 rounded-md" />
         <p class="font-bold text-slate-900">{{ t('common.appName') }}</p>
         <span class="ml-auto text-xs font-semibold text-slate-400">
           {{ authStore.displayName }}
@@ -156,14 +156,14 @@ const logoutAction = useAsyncAction(async (): Promise<void> => {
       <main class="min-w-0 flex-1 p-4 sm:p-6">
         <div
           v-if="roleSwitch.state.notice !== undefined"
-          class="mb-4 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm text-indigo-800"
+          class="mb-4 flex items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800"
           role="status"
         >
           <UserCog :size="16" class="shrink-0" />
           <span class="flex-1">
             {{ roleSwitch.state.notice ? t('account.nowActingAs', { role: roleName(roleSwitch.state.notice) }) : t('account.nowAllRoles') }}
           </span>
-          <button type="button" class="rounded p-1 hover:bg-indigo-100" :aria-label="t('common.close')" @click="roleSwitch.dismissNotice()">
+          <button type="button" class="rounded p-1 hover:bg-brand-100" :aria-label="t('common.close')" @click="roleSwitch.dismissNotice()">
             <X :size="14" />
           </button>
         </div>

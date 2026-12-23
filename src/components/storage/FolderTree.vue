@@ -41,7 +41,7 @@ function select(folder: StorageFolder | null): void {
       class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium transition"
       :class="
         store.state.currentFolderId === 'root'
-          ? 'bg-indigo-50 text-indigo-700'
+          ? 'bg-brand-50 text-brand-700'
           : 'text-slate-600 hover:bg-slate-100'
       "
       @click="select(null)"
@@ -69,7 +69,7 @@ function select(folder: StorageFolder | null): void {
           data-testid="tree-row"
           :data-depth="depth"
           :style="{ paddingLeft: `${treeIndent(depth)}px`, minWidth: `calc(${treeIndent(depth)}px + 10rem)` }"
-          :class="isCurrent(folder.id) ? 'bg-indigo-50' : 'hover:bg-slate-100'"
+          :class="isCurrent(folder.id) ? 'bg-brand-50' : 'hover:bg-slate-100'"
         >
           <button
             v-if="store.childrenOf(folder.id).length"
@@ -86,7 +86,7 @@ function select(folder: StorageFolder | null): void {
           <button
             class="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-1.5 text-left text-sm"
             :title="folder.name"
-            :class="isCurrent(folder.id) ? 'text-indigo-700' : 'text-slate-600'"
+            :class="isCurrent(folder.id) ? 'text-brand-700' : 'text-slate-600'"
             @click="select(folder)"
           >
             <FolderOpen v-if="store.state.expanded.has(folder.id)" :size="16" class="shrink-0 text-amber-500" />

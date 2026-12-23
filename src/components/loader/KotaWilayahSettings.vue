@@ -31,7 +31,7 @@ onMounted(load)
 
 <template>
   <section class="card space-y-3 p-5">
-    <h2 class="section-title flex items-center gap-2"><MapPinned :size="18" class="text-indigo-600" /> {{ t('loader.settingsTitle') }}</h2>
+    <h2 class="section-title flex items-center gap-2"><MapPinned :size="18" class="text-brand-600" /> {{ t('loader.settingsTitle') }}</h2>
     <p class="text-xs text-slate-500">{{ t('loader.settingsHint') }}</p>
 
     <p v-if="error" class="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</p>

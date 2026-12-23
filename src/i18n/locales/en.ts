@@ -5,9 +5,9 @@
  */
 export const en = {
   common: {
-    appName: 'OneOps',
-    company: 'AntarXpress',
-    brandFooter: 'OneOps — AntarXpress',
+    appName: 'AX Core',
+    appSuite: 'AntarXpress Internal Suite',
+    brandFooter: 'AX Core — AntarXpress',
     save: 'Save',
     saving: 'Saving…',
     saveChanges: 'Save Changes',
@@ -120,14 +120,14 @@ export const en = {
     resetLinkExpiry: 'The link expires in 30 minutes and works once.',
     requestFailedRetry: 'Request failed. Try again.',
     resetTitle: 'Set a new password',
-    resetSubtitle: 'Choose the password for your OneOps account',
+    resetSubtitle: 'Choose the password for your AX Core account',
     resetNeedsLink: 'This page needs a valid reset link. Use "Forgot password" on the sign-in page to request one.',
     updatePassword: 'Update password',
     passwordUpdated: 'Password updated.',
     resetFailed: 'Reset failed.',
     continueToSignIn: 'Continue to sign in',
     activateTitle: 'Activate your account',
-    activateSubtitle: 'Set your password to finish setting up OneOps',
+    activateSubtitle: 'Set your password to finish setting up AX Core',
     activateNeedsLink: 'This page needs a valid activation link from your invitation email. Ask your administrator to resend the invitation if you lost it.',
     activateAccount: 'Activate account',
     accountActivated: 'Account activated.',
@@ -746,7 +746,7 @@ export const en = {
     userIdPlaceholder: 'SiCepat user id',
     backToRechecker: 'Back to Rechecker',
     saved: 'Saved ✓',
-    credentialsWarning: "These credentials stay in your browser's localStorage and are only sent to the SiCepat API through the OneOps proxy. Never share them.",
+    credentialsWarning: "These credentials stay in your browser's localStorage and are only sent to the SiCepat API through the AX Core proxy. Never share them.",
   },
 
   loaderScanHistory: {

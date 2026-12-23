@@ -398,7 +398,7 @@ test("invitation template renders name, link, expiry, no raw token elsewhere", (
     activationUrl: "https://oneops.example/activate-account?token=XYZ",
     expiryMinutes: 1440,
   });
-  assert.ok(tpl.subject.includes("OneOps Account Invitation"));
+  assert.ok(tpl.subject.includes("AX Core Account Invitation"));
   assert.ok(tpl.html.includes("Budi &lt;Test&gt;")); // XSS-escaped
   assert.ok(tpl.html.includes("https://oneops.example/activate-account?token=XYZ"));
   assert.ok(tpl.html.includes("24 hours"));

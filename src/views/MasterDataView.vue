@@ -47,7 +47,7 @@ const tabs = computed(() => {
         :key="x.name"
         :to="{ name: x.name }"
         class="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition"
-        :class="tab === x.tab ? 'border-indigo-200 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
+        :class="tab === x.tab ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
       >
         <component :is="x.icon" :size="16" /> {{ t(x.label) }}
       </router-link>

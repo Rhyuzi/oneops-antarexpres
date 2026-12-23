@@ -152,7 +152,7 @@ const config = {
     secure: bool(env.SMTP_SECURE, true),
     user: env.SMTP_USER || "",
     password: env.SMTP_PASSWORD || "",
-    fromName: env.SMTP_FROM_NAME || "OneOps",
+    fromName: env.SMTP_FROM_NAME || "AX Core",
     fromEmail: env.SMTP_FROM_EMAIL || env.SMTP_USER || "",
     baseUrl: env.APP_BASE_URL || "",
     invitationExpiryMinutes: int(env.ACCOUNT_INVITATION_EXPIRY_MINUTES, 1440),

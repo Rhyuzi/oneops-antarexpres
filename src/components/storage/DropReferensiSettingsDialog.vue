@@ -46,7 +46,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
         <template v-if="status">
           <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 px-4 py-3">
-            <input v-model="draft" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600" data-testid="referensi-toggle" />
+            <input v-model="draft" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600" data-testid="referensi-toggle" />
             <span>
               <span class="block text-sm font-medium text-slate-800">{{ t('storage.referensiToggle') }}</span>
               <span class="block text-xs text-slate-500">{{ draft ? t('storage.referensiToggleOn') : t('storage.referensiToggleOff') }}</span>
@@ -55,10 +55,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <div class="mt-4 text-sm text-slate-700">
             <p class="font-medium">{{ t('storage.referensiRoles') }}</p>
             <div class="mt-1.5 flex flex-wrap gap-1.5" data-testid="referensi-roles">
-              <span class="chip bg-indigo-50 text-indigo-700">super_admin</span>
+              <span class="chip bg-brand-50 text-brand-700">super_admin</span>
               <span v-for="r in status.roles" :key="r.id" class="chip bg-slate-100 text-slate-700">{{ r.name }}</span>
             </div>
-            <router-link to="/ops/access-management/roles" class="mt-2 inline-block text-sm font-medium text-indigo-600 hover:text-indigo-800">
+            <router-link to="/ops/access-management/roles" class="mt-2 inline-block text-sm font-medium text-brand-600 hover:text-brand-800">
               {{ t('storage.referensiRolesLink') }}
             </router-link>
           </div>

@@ -48,7 +48,7 @@ onMounted(load)
 <template>
   <section class="card space-y-3 p-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="section-title flex items-center gap-2"><History :size="18" class="text-indigo-600" /> {{ t('loader.historyTitle') }}</h2>
+      <h2 class="section-title flex items-center gap-2"><History :size="18" class="text-brand-600" /> {{ t('loader.historyTitle') }}</h2>
       <div class="flex items-center gap-2">
         <button v-if="canSeeAll" type="button" class="btn btn-ghost px-2.5 py-1 text-xs" @click="toggleAll">
           {{ showAll ? t('loader.historyMine') : t('loader.historyAll') }}

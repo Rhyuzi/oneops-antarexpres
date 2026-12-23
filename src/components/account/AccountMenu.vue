@@ -50,7 +50,7 @@ function roleLine(): string {
       :title="props.compact ? authStore.displayName : undefined"
       @click="open = !open"
     >
-      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
+      <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-bold text-brand-700">
         {{ authStore.initials || '?' }}
       </span>
       <span v-if="!props.compact" class="min-w-0 flex-1">

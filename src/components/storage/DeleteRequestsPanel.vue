@@ -163,7 +163,7 @@ async function doReject(r: DeleteRequest): Promise<void> {
               type="button"
               role="tab"
               class="rounded-full border px-3 py-1 text-sm"
-              :class="filter === f.value ? 'border-indigo-400 bg-indigo-50 font-semibold text-indigo-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
+              :class="filter === f.value ? 'border-brand-400 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
               :aria-selected="filter === f.value"
               :data-testid="`dr-filter-${f.value}`"
               @click="setFilter(f.value)"

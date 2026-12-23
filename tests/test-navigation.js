@@ -186,7 +186,7 @@ const shape = (sections) => sections.map((s) => [s.key, s.items.map((i) => i.nam
     const html = await render(SidebarNav, { sections, activeName: "loader-scan" });
     assert.ok(!/<button/.test(html) && !/aria-expanded/.test(html), "no collapse toggles");
     const active = /<a[^>]*data-nav="loader-scan"[^>]*>/.exec(html)[0];
-    assert.ok(active.includes('aria-current="page"') && active.includes("bg-indigo-50"), active);
+    assert.ok(active.includes('aria-current="page"') && active.includes("bg-brand-50"), active);
     assert.ok(!/<a[^>]*data-nav="data-warrior"[^>]*aria-current/.test(html));
   });
   await test("dense rows: py-1.5 links, space-y-0.5 lists (was py-2.5 / space-y-1)", async () => {

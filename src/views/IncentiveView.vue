@@ -150,7 +150,7 @@ const tierClass = (tier: number): string => (tier === 1 ? 'bg-emerald-50 text-em
       <div class="grid gap-4 md:grid-cols-[1fr_16rem_auto] md:items-end">
         <div>
           <span class="label">{{ t('incentive.file') }}</span>
-          <button type="button" class="flex w-full items-center gap-3 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-left hover:border-indigo-400 hover:bg-indigo-50/40" data-testid="incentive-file-btn" @click="input?.click()">
+          <button type="button" class="flex w-full items-center gap-3 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-left hover:border-brand-400 hover:bg-brand-50/40" data-testid="incentive-file-btn" @click="input?.click()">
             <FileSpreadsheet :size="20" class="shrink-0 text-emerald-600" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-sm font-medium text-slate-800" data-testid="incentive-file-name">{{ file ? file.name : t('incentive.chooseFile') }}</span>
@@ -203,7 +203,7 @@ const tierClass = (tier: number): string => (tier === 1 ? 'bg-emerald-50 text-em
             type="button"
             role="tab"
             class="rounded-full border px-3 py-1 text-sm"
-            :class="tab === x.id ? 'border-indigo-400 bg-indigo-50 font-semibold text-indigo-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
+            :class="tab === x.id ? 'border-brand-400 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
             :aria-selected="tab === x.id"
             :data-testid="`incentive-tab-${x.id}`"
             @click="tab = x.id"
@@ -215,7 +215,7 @@ const tierClass = (tier: number): string => (tier === 1 ? 'bg-emerald-50 text-em
         <!-- INSENTIF -->
         <div v-if="tab === 'insentif'" class="overflow-auto rounded-xl border border-slate-200">
           <table class="w-full text-left text-sm" data-testid="incentive-table">
-            <thead class="bg-indigo-50 text-xs uppercase text-slate-600">
+            <thead class="bg-brand-50 text-xs uppercase text-slate-600">
               <tr>
                 <th class="px-3 py-2">{{ result.period ? `INSENTIF ${result.period}` : t('incentive.col.area') }}</th>
                 <th class="px-3 py-2 text-center">{{ t('incentive.col.sla') }}</th>
@@ -244,7 +244,7 @@ const tierClass = (tier: number): string => (tier === 1 ? 'bg-emerald-50 text-em
                   <td class="whitespace-nowrap px-3 py-1.5 text-right text-slate-700">{{ rupiah(g.cod) }}</td>
                 </tr>
               </template>
-              <tr class="border-t border-slate-200 bg-indigo-50 font-bold text-slate-900">
+              <tr class="border-t border-slate-200 bg-brand-50 font-bold text-slate-900">
                 <td class="px-3 py-2">{{ t('incentive.grandTotal') }}</td>
                 <td class="px-3 py-2 text-center">{{ pct(result.totals.avgSla) }}</td>
                 <td class="px-3 py-2 text-center">{{ pct(result.totals.avgCod) }}</td>
@@ -287,7 +287,7 @@ const tierClass = (tier: number): string => (tier === 1 ? 'bg-emerald-50 text-em
           <p v-if="!result.district.length" class="rounded-xl bg-slate-50 px-3 py-4 text-center text-sm text-slate-500" data-testid="incentive-no-district">{{ t('incentive.noDistrict') }}</p>
           <div v-else class="overflow-auto rounded-xl border border-slate-200">
             <table class="w-full text-left text-sm" data-testid="incentive-district">
-              <thead class="bg-indigo-50 text-xs uppercase text-slate-600">
+              <thead class="bg-brand-50 text-xs uppercase text-slate-600">
                 <tr>
                   <th class="px-3 py-2">{{ t('incentive.col.coordinator') }}</th>
                   <th class="px-3 py-2 text-center">{{ t('incentive.col.sla') }}</th>
@@ -307,7 +307,7 @@ const tierClass = (tier: number): string => (tier === 1 ? 'bg-emerald-50 text-em
                     <td class="whitespace-nowrap px-3 py-1.5 text-right font-semibold text-slate-800">{{ rupiah(g.amount) }}</td>
                   </tr>
                 </template>
-                <tr class="border-t border-slate-200 bg-indigo-50 font-bold">
+                <tr class="border-t border-slate-200 bg-brand-50 font-bold">
                   <td class="px-3 py-2">{{ t('incentive.grandTotal') }}</td>
                   <td class="px-3 py-2 text-center">{{ pct(result.totals.districtAvgSla) }}</td>
                   <td class="whitespace-nowrap px-3 py-2 text-right">{{ rupiah(result.totals.district) }}</td>

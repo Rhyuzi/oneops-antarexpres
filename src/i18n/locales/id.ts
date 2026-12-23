@@ -6,14 +6,14 @@ import type { Messages } from './en'
  *
  * Terminology: Sign in = Masuk, Sign out = Keluar, role = peran,
  * permission = hak akses, upload/download = unggah/unduh, file = berkas,
- * audit trail = jejak audit. Product names (OneOps, Data Warrior, SiCepat,
+ * audit trail = jejak audit. Product names (AX Core, OneOps, Data Warrior, SiCepat,
  * AWB, Excel) and technical identifiers (super_admin) stay unchanged.
  */
 export const id: Messages = {
   common: {
-    appName: 'OneOps',
-    company: 'AntarXpress',
-    brandFooter: 'OneOps — AntarXpress',
+    appName: 'AX Core',
+    appSuite: 'AntarXpress Internal Suite',
+    brandFooter: 'AX Core — AntarXpress',
     save: 'Simpan',
     saving: 'Menyimpan…',
     saveChanges: 'Simpan Perubahan',
@@ -126,14 +126,14 @@ export const id: Messages = {
     resetLinkExpiry: 'Tautan berlaku 30 menit dan hanya dapat digunakan sekali.',
     requestFailedRetry: 'Permintaan gagal. Silakan coba lagi.',
     resetTitle: 'Atur kata sandi baru',
-    resetSubtitle: 'Tentukan kata sandi untuk akun OneOps Anda',
+    resetSubtitle: 'Tentukan kata sandi untuk akun AX Core Anda',
     resetNeedsLink: 'Halaman ini memerlukan tautan atur ulang yang valid. Gunakan "Lupa kata sandi" di halaman masuk untuk memintanya.',
     updatePassword: 'Perbarui kata sandi',
     passwordUpdated: 'Kata sandi diperbarui.',
     resetFailed: 'Gagal mengatur ulang kata sandi.',
     continueToSignIn: 'Lanjut ke halaman masuk',
     activateTitle: 'Aktifkan akun Anda',
-    activateSubtitle: 'Atur kata sandi untuk menyelesaikan penyiapan OneOps',
+    activateSubtitle: 'Atur kata sandi untuk menyelesaikan penyiapan AX Core',
     activateNeedsLink: 'Halaman ini memerlukan tautan aktivasi yang valid dari email undangan Anda. Minta administrator mengirim ulang undangan jika tautan hilang.',
     activateAccount: 'Aktifkan akun',
     accountActivated: 'Akun telah diaktifkan.',
@@ -746,7 +746,7 @@ export const id: Messages = {
     userIdPlaceholder: 'User ID SiCepat',
     backToRechecker: 'Kembali ke Pengecekan',
     saved: 'Tersimpan ✓',
-    credentialsWarning: 'Kredensial ini disimpan di localStorage peramban Anda dan hanya dikirim ke API SiCepat melalui proxy OneOps. Jangan pernah membagikannya.',
+    credentialsWarning: 'Kredensial ini disimpan di localStorage peramban Anda dan hanya dikirim ke API SiCepat melalui proxy AX Core. Jangan pernah membagikannya.',
   },
 
   loaderScanHistory: {

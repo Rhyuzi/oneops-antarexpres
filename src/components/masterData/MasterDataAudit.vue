@@ -130,7 +130,7 @@ onMounted(load)
     </div>
     <div class="flex items-center justify-between text-xs text-slate-500">
       <span>{{ t('masterData.totalRecords', { count: formatNumber(total) }) }}</span>
-      <button type="button" class="text-indigo-600 hover:underline" @click="reset">{{ t('common.clearFilters') }}</button>
+      <button type="button" class="text-brand-600 hover:underline" @click="reset">{{ t('common.clearFilters') }}</button>
     </div>
     <p v-if="dateError" class="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{{ t('masterData.audit.dateOrder') }}</p>
     <p v-if="error" class="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</p>

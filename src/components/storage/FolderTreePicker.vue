@@ -78,10 +78,10 @@ const keyAttr = (key: NodeKey) => (key === ROOT ? 'root' : String(key))
         :data-depth="r.depth"
         :data-blocked="r.blocked || undefined"
         :tabindex="r.blocked ? -1 : 0"
-        class="flex items-center gap-1.5 py-1.5 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
+        class="flex items-center gap-1.5 py-1.5 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
         :class="[
           r.blocked ? 'cursor-not-allowed text-slate-400' : 'cursor-pointer text-slate-700 hover:bg-slate-50',
-          modelValue === r.key ? 'bg-indigo-50 font-semibold text-indigo-700' : '',
+          modelValue === r.key ? 'bg-brand-50 font-semibold text-brand-700' : '',
         ]"
         :style="{ paddingLeft: `${8 + r.depth * 18}px` }"
         :title="r.blocked ? t(REASON[r.blocked]) : undefined"

@@ -37,7 +37,7 @@ function clear(): void {
     <!-- Page header -->
     <div>
       <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
-        <Settings :size="22" class="text-indigo-600" /> {{ t('rechecker.settingsTitle') }}
+        <Settings :size="22" class="text-brand-600" /> {{ t('rechecker.settingsTitle') }}
       </h1>
       <p class="mt-1 text-sm text-slate-500">{{ t('rechecker.settingsSubtitle') }}</p>
     </div>

@@ -65,7 +65,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div ref="list" class="-mx-1 flex-1 space-y-4 overflow-y-auto px-1">
           <div v-for="(f, i) in folders" :key="f.key">
             <label :for="`referensi-${i}`" class="mb-1.5 flex min-w-0 items-center gap-2 text-sm font-medium text-slate-700">
-              <Folder :size="15" class="shrink-0 text-indigo-500" />
+              <Folder :size="15" class="shrink-0 text-brand-500" />
               <span class="truncate" :title="f.name">{{ f.name }}</span>
               <span class="shrink-0 text-xs font-normal text-slate-400">{{ tn(f.fileCount, 'storage.fileCountOne', 'storage.fileCountOther') }}</span>
             </label>
@@ -88,7 +88,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <button
           v-if="folders.length > 1"
           type="button"
-          class="mt-3 self-start text-sm font-medium text-indigo-600 hover:text-indigo-800 disabled:text-slate-300"
+          class="mt-3 self-start text-sm font-medium text-brand-600 hover:text-brand-800 disabled:text-slate-300"
           :disabled="Boolean(referensiError(firstValue))"
           data-testid="referensi-copy"
           @click="copyFirst"

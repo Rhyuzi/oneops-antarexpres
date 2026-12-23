@@ -283,10 +283,10 @@ onMounted(() => {
                 <button v-if="meta?.canHold || r.hold_id" type="button" class="rounded p-1.5" :class="r.hold_id ? 'text-rose-600 hover:text-rose-700' : 'text-slate-400 hover:text-rose-600'" :aria-label="`${t('employees.hold.title')} — ${r.nik}`" :data-testid="`employee-hold-${r.nik}`" @click="openHold(r)">
                   <ShieldAlert :size="15" />
                 </button>
-                <button v-if="meta?.canViewDetail" type="button" class="rounded p-1.5 text-slate-400 hover:text-indigo-600" :aria-label="`${t('employees.detail.title')} — ${r.nik}`" :data-testid="`employee-detail-${r.nik}`" @click="openDetail(r)">
+                <button v-if="meta?.canViewDetail" type="button" class="rounded p-1.5 text-slate-400 hover:text-brand-600" :aria-label="`${t('employees.detail.title')} — ${r.nik}`" :data-testid="`employee-detail-${r.nik}`" @click="openDetail(r)">
                   <Eye :size="15" />
                 </button>
-                <button v-if="meta?.canEdit" type="button" class="rounded p-1.5 text-slate-400 hover:text-indigo-600" :aria-label="`${t('common.edit')} — ${r.nik}`" :data-testid="`employee-edit-${r.nik}`" :disabled="rowOps.isBusy(r.id)" @click="openEdit(r)">
+                <button v-if="meta?.canEdit" type="button" class="rounded p-1.5 text-slate-400 hover:text-brand-600" :aria-label="`${t('common.edit')} — ${r.nik}`" :data-testid="`employee-edit-${r.nik}`" :disabled="rowOps.isBusy(r.id)" @click="openEdit(r)">
                   <Pencil :size="15" />
                 </button>
                 <LoadingButton

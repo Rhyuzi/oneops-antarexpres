@@ -146,7 +146,7 @@ function addSheet(wb, name, title, headers, rows, fill) {
 /** Payment recap workbook: Siap Dibayar | HOLD (tertahan) | Belum Lengkap. */
 async function recapWorkbook(recap, { generatedBy = "", generatedAt = new Date() } = {}) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "OneOps";
+  wb.creator = "AX Core";
   const stamp = generatedAt.toISOString().slice(0, 16).replace("T", " ");
   const payable = addSheet(
     wb,

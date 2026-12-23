@@ -36,7 +36,7 @@ Settings** you will find every value the app needs:
 | `SMTP_SECURE` | `true` for **465 with SSL**; `false` for **587 with STARTTLS** — match the port row you copied |
 | `SMTP_USER` | The **full mailbox address** (`noreply@yourdomain.com`) — NOT just `noreply` |
 | `SMTP_PASSWORD` | The **mailbox password** you set when creating the account — NOT your cPanel login |
-| `SMTP_FROM_NAME` | Display name, e.g. `OneOps` |
+| `SMTP_FROM_NAME` | Display name, e.g. `AX Core` |
 | `SMTP_FROM_EMAIL` | Same mailbox address as `SMTP_USER` (relays reject other senders) |
 | `APP_BASE_URL` | The public URL of OneOps (e.g. `https://oneops.yourdomain.com`) — used to build email links |
 

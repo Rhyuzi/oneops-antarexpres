@@ -222,7 +222,7 @@ function addMatrics(wb, res, matrix) {
 /** Builds the INSENTIF workbook → Buffer. */
 async function buildWorkbook({ kpi, result, matrix }) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "OneOps — Insentif";
+  wb.creator = "AX Core — Insentif";
   wb.created = new Date();
   addQueryResult(wb, kpi);
   addInsentif(wb, result);

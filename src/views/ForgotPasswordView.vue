@@ -31,7 +31,7 @@ const submitAction = useAsyncAction(async (): Promise<void> => {
         <LanguageSwitcher :show-label="false" />
       </div>
       <div class="mb-6 flex flex-col items-center text-center">
-        <div class="rounded-2xl bg-indigo-600 p-3 text-white shadow-lg shadow-indigo-200">
+        <div class="rounded-2xl bg-brand-600 p-3 text-white shadow-lg shadow-brand-200">
           <KeyRound :size="28" />
         </div>
         <h1 class="mt-4 text-2xl font-bold text-slate-900">{{ t('auth.forgotTitle') }}</h1>
@@ -64,7 +64,7 @@ const submitAction = useAsyncAction(async (): Promise<void> => {
           >
             {{ t('auth.sendResetLink') }}
           </LoadingButton>
-          <router-link class="block text-center text-sm font-medium text-indigo-600 hover:text-indigo-800" to="/login">
+          <router-link class="block text-center text-sm font-medium text-brand-600 hover:text-brand-800" to="/login">
             {{ t('auth.backToSignIn') }}
           </router-link>
         </form>

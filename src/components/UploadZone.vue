@@ -35,7 +35,7 @@ function onDrop(e: DragEvent): void {
     class="mt-3 rounded-2xl border-2 border-dashed p-8 text-center transition"
     :class="
       dragging
-        ? 'border-indigo-500 bg-indigo-50'
+        ? 'border-brand-500 bg-brand-50'
         : 'border-slate-300 bg-slate-50 hover:bg-slate-100'
     "
     @dragover.prevent="dragging = true"
@@ -44,7 +44,7 @@ function onDrop(e: DragEvent): void {
     @drop.prevent="onDrop"
   >
     <div
-      class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600"
+      class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-100 text-brand-600"
     >
       <UploadCloud :size="24" />
     </div>

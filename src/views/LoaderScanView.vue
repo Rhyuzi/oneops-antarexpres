@@ -422,7 +422,7 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
-          <ScanLine :size="22" class="text-indigo-600" /> {{ t('loaderScan.title') }}
+          <ScanLine :size="22" class="text-brand-600" /> {{ t('loaderScan.title') }}
         </h1>
         <p class="mt-1 text-sm text-slate-500">{{ t('loaderScan.subtitle') }}</p>
       </div>
@@ -446,12 +446,12 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
         <p class="mt-1 text-sm">{{ t('loaderScan.scopeMissing') }}</p>
       </div>
     </section>
-    <section v-else class="card space-y-4 border-2 p-5" :class="cardVisible ? 'border-emerald-200' : 'border-indigo-200'" data-testid="scan-context">
+    <section v-else class="card space-y-4 border-2 p-5" :class="cardVisible ? 'border-emerald-200' : 'border-brand-200'" data-testid="scan-context">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900">
-          <MapPin :size="20" class="text-indigo-600" /> {{ t('loaderScan.stepTitle') }}
+          <MapPin :size="20" class="text-brand-600" /> {{ t('loaderScan.stepTitle') }}
         </h2>
-        <span v-if="locked" class="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700" data-testid="scan-leader-hub-badge">
+        <span v-if="locked" class="inline-flex items-center gap-1 rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700" data-testid="scan-leader-hub-badge">
           <Lock :size="12" /> {{ t('loaderScan.leaderHubBadge') }}
         </span>
       </div>
@@ -460,18 +460,18 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
           <label class="mb-1.5 block text-base font-bold uppercase tracking-wide text-slate-800" for="scan-wilayah">{{ t('loaderScan.wilayah') }}</label>
           <div
             v-if="locked"
-            class="flex h-14 items-center gap-2 rounded-xl border-2 border-indigo-300 bg-indigo-50 px-4 text-xl font-extrabold text-indigo-900"
+            class="flex h-14 items-center gap-2 rounded-xl border-2 border-sky-300 bg-sky-50 px-4 text-xl font-extrabold text-sky-900"
             data-testid="scan-wilayah-locked"
             :title="t('loaderScan.wilayahLockedHint')"
           >
-            <Lock :size="18" class="shrink-0 text-indigo-500" />
+            <Lock :size="18" class="shrink-0 text-sky-500" />
             <span class="truncate">{{ wilayahName || (scope.mode === 'scoped' ? scope.wilayahName : '') }}</span>
           </div>
           <select
             v-else
             id="scan-wilayah"
             class="input h-14 border-2 text-xl font-extrabold"
-            :class="sel.wilayahId !== null ? 'border-indigo-400 text-indigo-900' : 'border-amber-300 text-slate-500'"
+            :class="sel.wilayahId !== null ? 'border-emerald-400 text-slate-900' : 'border-amber-300 text-slate-500'"
             data-testid="scan-wilayah"
             :value="sel.wilayahId ?? ''"
             @change="onWilayah"
@@ -479,14 +479,14 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
             <option value="">{{ t('loaderScan.chooseWilayah') }}</option>
             <option v-for="w in options" :key="w.id" :value="w.id">{{ w.name }}</option>
           </select>
-          <p v-if="locked" class="mt-1 text-xs text-indigo-700">{{ t('loaderScan.wilayahLockedHint') }}</p>
+          <p v-if="locked" class="mt-1 text-xs text-sky-700">{{ t('loaderScan.wilayahLockedHint') }}</p>
         </div>
         <div>
           <label class="mb-1.5 block text-base font-bold uppercase tracking-wide text-slate-800" for="scan-cabang">{{ t('loaderScan.cabang') }}</label>
           <select
             id="scan-cabang"
             class="input h-14 border-2 text-xl font-extrabold"
-            :class="sel.kotaId !== null ? 'border-indigo-400 text-indigo-900' : sel.wilayahId !== null ? 'border-amber-300 text-slate-500' : 'text-slate-400'"
+            :class="sel.kotaId !== null ? 'border-emerald-400 text-slate-900' : sel.wilayahId !== null ? 'border-amber-300 text-slate-500' : 'text-slate-400'"
             data-testid="scan-cabang"
             :value="sel.kotaId ?? ''"
             :disabled="sel.wilayahId === null"
@@ -540,7 +540,7 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
             {{ muted ? t('loaderScan.soundOff') : t('loaderScan.soundOn') }}
           </button>
         </div>
-        <p class="flex flex-wrap items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-3 text-xl font-extrabold text-white" data-testid="scan-target">
+        <p class="flex flex-wrap items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-3 text-xl font-extrabold text-white" data-testid="scan-target">
           <MapPin :size="20" class="shrink-0" />
           <span>{{ wilayahName }}</span>
           <ChevronRight :size="20" class="shrink-0 opacity-70" />
@@ -580,7 +580,7 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
           <p class="mt-1 text-xs text-slate-400">{{ t('loaderScan.scanHint') }}</p>
         </div>
         <div>
-          <button type="button" class="text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-40" :disabled="Boolean(block)" data-testid="paste-toggle" @click="pasteOpen = !pasteOpen">
+          <button type="button" class="text-xs font-semibold text-brand-600 hover:underline disabled:opacity-40" :disabled="Boolean(block)" data-testid="paste-toggle" @click="pasteOpen = !pasteOpen">
             {{ t('loaderScan.pasteToggle') }}
           </button>
           <div v-if="pasteOpen && !block" class="mt-2 space-y-2">
@@ -642,7 +642,7 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
         </div>
         <p class="-mt-2 text-xs text-slate-400">{{ t('loaderScan.processedHint') }}</p>
 
-        <div v-if="confirmClose && batch" class="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-900" data-testid="scan-close-confirm">
+        <div v-if="confirmClose && batch" class="flex flex-wrap items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900" data-testid="scan-close-confirm">
           <span class="flex-1">{{ t('loaderScan.finishConfirm', { unprocessed: formatNumber(batch.counts.unprocessed) }) }}</span>
           <button type="button" class="btn btn-secondary" @click="confirmClose = false">{{ t('common.cancel') }}</button>
           <LoadingButton class="btn btn-primary" :loading="closeAction.pending" data-testid="scan-close-yes" @click="closeAction.run(true)">{{ t('loaderScan.finishYes') }}</LoadingButton>
@@ -700,7 +700,7 @@ onBeforeUnmount(() => window.clearTimeout(itemsTimer))
                 :key="f.value"
                 type="button"
                 class="rounded-md px-3 py-1.5 text-xs font-semibold transition"
-                :class="filter === f.value ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
+                :class="filter === f.value ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
                 :aria-pressed="filter === f.value"
                 :data-filter="f.value"
                 @click="filter = f.value"

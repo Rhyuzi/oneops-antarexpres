@@ -43,7 +43,7 @@ function confirm(): void {
 
         <FolderTreePicker v-model="target" :ctx="props.ctx" />
 
-        <div class="mt-3 rounded-xl border px-3 py-2 text-sm" :class="allowed ? 'border-indigo-200 bg-indigo-50 text-indigo-800' : 'border-slate-200 bg-slate-50 text-slate-500'">
+        <div class="mt-3 rounded-xl border px-3 py-2 text-sm" :class="allowed ? 'border-sky-200 bg-sky-50 text-sky-800' : 'border-slate-200 bg-slate-50 text-slate-500'">
           <span class="font-semibold">{{ t('storage.mvPreview') }}:</span>
           <span class="ml-1 break-words" data-testid="move-preview">{{ preview || t('storage.mvNoTarget') }}</span>
         </div>

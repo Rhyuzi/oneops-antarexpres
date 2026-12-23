@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ShieldCheck } from 'lucide-vue-next'
 import { authStore } from '../stores/auth'
 import LoadingButton from '../components/LoadingButton.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import { useAsyncAction } from '../composables/useAsyncAction'
 import { t } from '../i18n'
 import { localizeMessage } from '../i18n/systemMessages'
+import { BRAND_LOGO_URL } from '../lib/brand'
 
 const router = useRouter()
 const route = useRoute()
@@ -44,9 +44,7 @@ const submitAction = useAsyncAction(async (): Promise<void> => {
         <LanguageSwitcher :show-label="false" />
       </div>
       <div class="mb-6 flex flex-col items-center text-center">
-        <div class="rounded-2xl bg-indigo-600 p-3 text-white shadow-lg shadow-indigo-200">
-          <ShieldCheck :size="28" />
-        </div>
+        <img :src="BRAND_LOGO_URL" :alt="t('common.brandFooter')" width="112" height="112" class="h-28 w-28 rounded-[22px] shadow-lg shadow-red-200" data-testid="login-brand-logo" />
         <h1 class="mt-4 text-2xl font-bold text-slate-900">{{ t('common.appName') }}</h1>
         <p class="mt-1 text-sm text-slate-500">{{ t('auth.tagline') }}</p>
       </div>
@@ -86,7 +84,7 @@ const submitAction = useAsyncAction(async (): Promise<void> => {
               />
               <button
                 type="button"
-                class="absolute inset-y-0 right-0 px-3 text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                class="absolute inset-y-0 right-0 px-3 text-xs font-semibold text-brand-600 hover:text-brand-800"
                 :aria-label="showPassword ? t('common.hide') : t('common.show')"
                 @click="showPassword = !showPassword"
               >
@@ -109,7 +107,7 @@ const submitAction = useAsyncAction(async (): Promise<void> => {
           </LoadingButton>
 
           <router-link
-            class="block text-center text-sm font-medium text-indigo-600 hover:text-indigo-800"
+            class="block text-center text-sm font-medium text-brand-600 hover:text-brand-800"
             to="/forgot-password"
           >
             {{ t('auth.forgotPasswordLink') }}

@@ -138,9 +138,9 @@ const uploadErrorText = computed(() => {
     <!-- Missing credentials notice -->
     <div
       v-if="!hasCredentials"
-      class="flex items-center justify-between gap-4 rounded-2xl border border-indigo-200 bg-indigo-50 p-4"
+      class="flex items-center justify-between gap-4 rounded-2xl border border-brand-200 bg-brand-50 p-4"
     >
-      <div class="flex items-center gap-3 text-sm text-indigo-800">
+      <div class="flex items-center gap-3 text-sm text-brand-800">
         <Settings2 :size="20" />
         <span>{{ t('rechecker.configureNotice') }}</span>
       </div>
@@ -158,7 +158,7 @@ const uploadErrorText = computed(() => {
         v-if="store.state.fileName"
         class="mt-4 flex items-center gap-2 rounded-xl bg-slate-50 px-4 py-3 text-sm"
       >
-        <FileSpreadsheet :size="18" class="text-indigo-600" />
+        <FileSpreadsheet :size="18" class="text-brand-600" />
         <span class="font-medium text-slate-700">{{ store.state.fileName }}</span>
         <span class="text-slate-400">·</span>
         <span class="text-slate-500">{{ t('rechecker.recordsDetected', { count: formatNumber(stats.total) }) }}</span>
@@ -240,7 +240,7 @@ const uploadErrorText = computed(() => {
         </div>
         <div class="h-2.5 overflow-hidden rounded-full bg-slate-100">
           <div
-            class="h-full rounded-full bg-indigo-500 transition-all duration-300"
+            class="h-full rounded-full bg-brand-500 transition-all duration-300"
             :style="{ width: percent + '%' }"
           ></div>
         </div>

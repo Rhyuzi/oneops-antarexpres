@@ -42,7 +42,7 @@ const current = computed(() => SUPPORTED_LOCALES.find((l) => l.code === locale.v
         :key="l.code"
         type="button"
         class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
-        :class="locale === l.code ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
+        :class="locale === l.code ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
         :title="l.label"
         :aria-label="l.label"
         :aria-pressed="locale === l.code"

@@ -120,7 +120,7 @@ function roleLabel(r: string): string {
 
 const MODULE_CHIP: Record<string, string> = {
   authentication: 'bg-sky-100 text-sky-700',
-  account_management: 'bg-indigo-100 text-indigo-700',
+  account_management: 'bg-brand-100 text-brand-700',
   access_management: 'bg-amber-100 text-amber-700',
   data_warrior: 'bg-emerald-100 text-emerald-700',
   number_rechecking: 'bg-fuchsia-100 text-fuchsia-700',
@@ -291,7 +291,7 @@ const detailsJson = computed(() => {
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
-          <ScrollText :size="22" class="text-indigo-600" /> {{ t('audit.title') }}
+          <ScrollText :size="22" class="text-brand-600" /> {{ t('audit.title') }}
         </h1>
         <p class="text-sm text-slate-500">{{ t('audit.subtitle') }}</p>
       </div>

@@ -37,7 +37,7 @@ defineProps<{
           <router-link
             :to="{ name: item.name }"
             class="flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition"
-            :class="activeName === item.name ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'"
+            :class="activeName === item.name ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'"
             :title="compact ? t(item.label) : undefined"
             :aria-current="activeName === item.name ? 'page' : undefined"
             :data-nav="item.name"

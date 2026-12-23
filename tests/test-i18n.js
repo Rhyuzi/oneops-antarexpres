@@ -108,7 +108,7 @@ test("placeholders match per key ({name} in English ⇔ in Indonesian)", () => {
 test("untranslated (identical) values are only product names / technical terms", () => {
   // Values allowed to be identical in both languages.
   const ALLOWED = new Set([
-    "OneOps", "AntarXpress", "OneOps — AntarXpress", "Data Warrior", "—", "Status", "Email",
+    "OneOps", "AntarXpress", "OneOps — AntarXpress", "AX Core", "AntarXpress Internal Suite", "AX Core — AntarXpress", "Data Warrior", "—", "Status", "Email",
     "Scan resi 3PL", "Scan Resi 3PL", "Scan resi", "Scan", "No resi", "Kota_Tujuan", "Wilayah", "Cabang", "Resi", "Status", // 3PL scan terms used as-is
     "Leader Hub", "Wilayah: {wilayah}", "Wilayah: {wilayah} · {cabang}", // leader hub role + scan wilayah chip
     "Delete Permission", // button name asked for by the business, same in both languages

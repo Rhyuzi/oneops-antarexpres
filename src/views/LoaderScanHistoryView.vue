@@ -277,7 +277,7 @@ const dayLabel = (d: string): string => formatDate(`${d}T12:00:00`)
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
-          <History :size="22" class="text-indigo-600" /> {{ t('loaderScanHistory.title') }}
+          <History :size="22" class="text-brand-600" /> {{ t('loaderScanHistory.title') }}
         </h1>
         <p class="mt-1 text-sm text-slate-500">{{ t('loaderScanHistory.subtitle') }}</p>
       </div>
@@ -306,7 +306,7 @@ const dayLabel = (d: string): string => formatDate(`${d}T12:00:00`)
             :key="p.value"
             type="button"
             class="rounded-full border px-3 py-1 text-xs font-semibold transition"
-            :class="preset === p.value ? 'border-indigo-500 bg-indigo-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
+            :class="preset === p.value ? 'border-brand-500 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'"
             :data-preset="p.value"
             :aria-pressed="preset === p.value"
             @click="choosePreset(p.value)"
@@ -325,8 +325,8 @@ const dayLabel = (d: string): string => formatDate(`${d}T12:00:00`)
           </div>
           <div>
             <label class="label" for="history-wilayah">{{ t('loaderScan.wilayah') }}</label>
-            <div v-if="locked" class="input flex items-center gap-2 bg-indigo-50 font-semibold text-indigo-900" data-testid="history-wilayah-locked">
-              <Lock :size="14" class="shrink-0 text-indigo-500" />
+            <div v-if="locked" class="input flex items-center gap-2 bg-sky-50 font-semibold text-sky-900" data-testid="history-wilayah-locked">
+              <Lock :size="14" class="shrink-0 text-brand-500" />
               <span class="truncate">{{ scope.mode === 'scoped' ? scope.wilayahName : '' }}</span>
             </div>
             <select v-else id="history-wilayah" class="input" data-testid="history-wilayah" :value="wilayahId ?? ''" @change="onWilayah">
@@ -431,7 +431,7 @@ const dayLabel = (d: string): string => formatDate(`${d}T12:00:00`)
             :key="s.value"
             type="button"
             class="rounded-md px-3 py-1.5 text-xs font-semibold transition"
-            :class="status === s.value ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
+            :class="status === s.value ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'"
             :data-status="s.value"
             :aria-pressed="status === s.value"
             @click="status = s.value"

@@ -204,9 +204,11 @@ function friendlySmtpError(err) {
 
 // --- templates ----------------------------------------------------------------
 
+// AX Core identity (display only; the backend keeps its OneOps names).
 const BRAND = {
-  name: "OneOps",
-  accent: "#4f46e5",
+  name: "AX Core",
+  suite: "AntarXpress Internal Suite",
+  accent: "#B71C1C",
   bg: "#f1f5f9",
 };
 
@@ -231,7 +233,7 @@ function emailShell({ title, bodyHtml, ctaUrl, ctaLabel, footerNote }) {
           ${footerNote ? `<p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #e2e8f0;color:#94a3b8;font-size:12px">${footerNote}</p>` : ""}
         </td></tr>
       </table>
-      <p style="margin-top:16px;color:#94a3b8;font-size:11px">This is an automated message from ${BRAND.name} — AntarXpress operations platform.</p>
+      <p style="margin-top:16px;color:#94a3b8;font-size:11px">This is an automated message from ${BRAND.name} — ${BRAND.suite}.</p>
     </td></tr>
   </table>
 </body></html>`;
@@ -241,10 +243,10 @@ function invitationEmail({ fullName, activationUrl, expiryMinutes }) {
   const expiryHours = Math.round(expiryMinutes / 60);
   const expiryText = expiryMinutes >= 60 ? `${expiryHours} hour${expiryHours === 1 ? "" : "s"}` : `${expiryMinutes} minutes`;
   return {
-    subject: "Your OneOps Account Invitation",
+    subject: "Your AX Core Account Invitation",
     html: emailShell({
       title: `Hello ${escapeHtml(fullName)},`,
-      bodyHtml: `<p style="margin:0 0 8px;color:#334155;font-size:15px;line-height:1.6">Your OneOps account has been created.</p>
+      bodyHtml: `<p style="margin:0 0 8px;color:#334155;font-size:15px;line-height:1.6">Your AX Core account has been created.</p>
         <p style="margin:0;color:#334155;font-size:15px;line-height:1.6">Please use the link below to activate your account and set your password:</p>`,
       ctaUrl: activationUrl,
       ctaLabel: "Activate My Account",
@@ -252,21 +254,21 @@ function invitationEmail({ fullName, activationUrl, expiryMinutes }) {
     }),
     text:
       `Hello ${fullName},\n\n` +
-      `Your OneOps account has been created.\n\n` +
+      `Your AX Core account has been created.\n\n` +
       `Please use the link below to activate your account and set your password:\n` +
       `${activationUrl}\n\n` +
       `This link expires after ${expiryText} and can be used only once.\n` +
       `If you did not expect this invitation, please contact your administrator.\n\n` +
-      `— OneOps, AntarXpress`,
+      `— AX Core, AntarXpress`,
   };
 }
 
 function passwordResetEmail({ fullName, resetUrl, expiryMinutes }) {
   return {
-    subject: "Reset Your OneOps Password",
+    subject: "Reset Your AX Core Password",
     html: emailShell({
       title: `Hello ${fullName},`,
-      bodyHtml: `<p style="margin:0 0 8px;color:#334155;font-size:15px;line-height:1.6">We received a request to reset the password for your OneOps account.</p>
+      bodyHtml: `<p style="margin:0 0 8px;color:#334155;font-size:15px;line-height:1.6">We received a request to reset the password for your AX Core account.</p>
         <p style="margin:0;color:#334155;font-size:15px;line-height:1.6">Click the button below to choose a new password:</p>`,
       ctaUrl: resetUrl,
       ctaLabel: "Reset My Password",
@@ -274,23 +276,23 @@ function passwordResetEmail({ fullName, resetUrl, expiryMinutes }) {
     }),
     text:
       `Hello ${fullName},\n\n` +
-      `We received a request to reset the password for your OneOps account.\n\n` +
+      `We received a request to reset the password for your AX Core account.\n\n` +
       `Use the link below to choose a new password:\n${resetUrl}\n\n` +
       `This link expires in ${expiryMinutes} minutes and can be used only once.\n` +
       `If you did not request this, ignore this email — your password remains unchanged.\n\n` +
-      `— OneOps, AntarXpress`,
+      `— AX Core, AntarXpress`,
   };
 }
 
 function testEmail({ recipient }) {
   return {
-    subject: "OneOps SMTP Test",
+    subject: "AX Core SMTP Test",
     html: emailShell({
       title: "SMTP configuration works",
-      bodyHtml: `<p style="margin:0;color:#334155;font-size:15px;line-height:1.6">This is a test message from the OneOps email service. If you are reading this, the configured SMTP mailbox is sending correctly.</p>`,
-      footerNote: "Triggered by an administrator from OneOps Access Management.",
+      bodyHtml: `<p style="margin:0;color:#334155;font-size:15px;line-height:1.6">This is a test message from the AX Core email service. If you are reading this, the configured SMTP mailbox is sending correctly.</p>`,
+      footerNote: "Triggered by an administrator from AX Core Access Management.",
     }),
-    text: `OneOps SMTP test\n\nThis is a test message from the OneOps email service. If you received it, SMTP delivery works.\n`,
+    text: `AX Core SMTP test\n\nThis is a test message from the AX Core email service. If you received it, SMTP delivery works.\n`,
   };
 }
 
@@ -352,13 +354,13 @@ async function sendPasswordReset({ fullName, to, token }) {
 function notificationEmail({ subject, title, lines = [] }) {
   const safe = (lines || []).filter(Boolean).map((l) => String(l));
   return {
-    subject: String(subject || "OneOps notification").slice(0, 200),
+    subject: String(subject || "AX Core notification").slice(0, 200),
     html: emailShell({
       title: escapeHtml(title || subject || ""),
       bodyHtml: safe.map((l) => `<p style="margin:0 0 8px;color:#334155;font-size:15px;line-height:1.6">${escapeHtml(l)}</p>`).join(""),
-      footerNote: "You receive this because of your role in OneOps Data Warrior.",
+      footerNote: "You receive this because of your role in AX Core Data Warrior.",
     }),
-    text: [title, "", ...safe, "", "— OneOps, AntarXpress"].join(String.fromCharCode(10)),
+    text: [title, "", ...safe, "", "— AX Core, AntarXpress"].join(String.fromCharCode(10)),
   };
 }
 

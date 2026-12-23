@@ -461,13 +461,13 @@ const selfId = computed(() => authStore.state.user?.id)
             >
               <td class="cursor-pointer px-4 py-3" @click="detailAction.run(a)">
                 <div class="flex items-center gap-3">
-                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">
+                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-700">
                     {{ initials(a.full_name) }}
                   </div>
                   <div class="min-w-0">
                     <p class="truncate font-semibold text-slate-800">
                       {{ a.full_name }}
-                      <span v-if="a.id === selfId" class="ml-1 text-xs font-medium text-indigo-500">{{ t('common.you') }}</span>
+                      <span v-if="a.id === selfId" class="ml-1 text-xs font-medium text-brand-500">{{ t('common.you') }}</span>
                     </p>
                     <p class="truncate text-xs text-slate-400">@{{ a.username }} · {{ a.email || t('accounts.noEmail') }}</p>
                   </div>
@@ -488,7 +488,7 @@ const selfId = computed(() => authStore.state.user?.id)
                 <span
                   v-if="a.roles.includes(LEADER_HUB)"
                   class="chip mt-1 inline-flex items-center gap-1"
-                  :class="a.scan_scope ? 'bg-indigo-50 text-indigo-700' : 'bg-rose-50 text-rose-700'"
+                  :class="a.scan_scope ? 'bg-brand-50 text-brand-700' : 'bg-rose-50 text-rose-700'"
                   data-testid="account-scan-scope"
                 >
                   <MapPin :size="11" /> {{ scopeChip(a) }}
@@ -646,11 +646,11 @@ const selfId = computed(() => authStore.state.user?.id)
                   v-for="r in roles.filter((x) => x.is_active && (isSuper || x.name !== 'super_admin'))"
                   :key="r.name"
                   class="flex cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2 text-sm"
-                  :class="createForm.roles.includes(r.name) ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-600'"
+                  :class="createForm.roles.includes(r.name) ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 text-slate-600'"
                 >
                   <input
                     type="checkbox"
-                    class="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    class="h-4 w-4 rounded border-slate-300 text-brand-600"
                     :checked="createForm.roles.includes(r.name)"
                     @change="toggleCreateRole(r.name)"
                   />
@@ -658,7 +658,7 @@ const selfId = computed(() => authStore.state.user?.id)
                 </label>
               </div>
             </div>
-            <p class="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+            <p class="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">
               {{ t('accounts.createInfoBefore') }} <strong>{{ t('statuses.pending_activation') }}</strong>
               {{ t('accounts.createInfoAfter') }}
             </p>
@@ -735,8 +735,8 @@ const selfId = computed(() => authStore.state.user?.id)
                 <input v-model="scopeAll" type="radio" :value="false" data-testid="scan-scope-some" /> {{ t('accounts.scanScopeSomeCabang') }}
               </label>
               <div v-if="!scopeAll" class="mt-2 grid max-h-48 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-slate-200 p-2">
-                <label v-for="c in scopeCabang" :key="c.id" class="flex cursor-pointer items-center gap-2 text-sm" :class="scopeKota.includes(c.id) ? 'font-semibold text-indigo-800' : 'text-slate-600'">
-                  <input type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600" :checked="scopeKota.includes(c.id)" :data-kota="c.id" data-testid="scan-scope-kota" @change="toggleScopeKota(c.id)" />
+                <label v-for="c in scopeCabang" :key="c.id" class="flex cursor-pointer items-center gap-2 text-sm" :class="scopeKota.includes(c.id) ? 'font-semibold text-brand-800' : 'text-slate-600'">
+                  <input type="checkbox" class="h-4 w-4 rounded border-slate-300 text-brand-600" :checked="scopeKota.includes(c.id)" :data-kota="c.id" data-testid="scan-scope-kota" @change="toggleScopeKota(c.id)" />
                   {{ c.name }}
                 </label>
               </div>
@@ -782,11 +782,11 @@ const selfId = computed(() => authStore.state.user?.id)
               v-for="r in roles.filter((x) => x.is_active && (isSuper || x.name !== 'super_admin'))"
               :key="r.name"
               class="flex cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2 text-sm"
-              :class="rolesDraft.includes(r.name) ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-600'"
+              :class="rolesDraft.includes(r.name) ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 text-slate-600'"
             >
               <input
                 type="checkbox"
-                class="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                class="h-4 w-4 rounded border-slate-300 text-brand-600"
                 :checked="rolesDraft.includes(r.name)"
                 @change="toggleDraftRole(r.name)"
               />
@@ -885,7 +885,7 @@ const selfId = computed(() => authStore.state.user?.id)
         <div class="h-full w-full max-w-md overflow-auto bg-white p-6 shadow-2xl">
           <div class="mb-4 flex items-start justify-between">
             <div class="flex items-center gap-3">
-              <div class="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-100 text-base font-bold text-indigo-700">
+              <div class="flex h-12 w-12 items-center justify-center rounded-full bg-brand-100 text-base font-bold text-brand-700">
                 {{ initials(detail.full_name) }}
               </div>
               <div>

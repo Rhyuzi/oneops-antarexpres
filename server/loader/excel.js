@@ -251,7 +251,7 @@ function columnLetter(n) {
  */
 async function writeWorkbook(sheets) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "OneOps — 3PL Loader";
+  wb.creator = "AX Core — 3PL Loader";
   wb.created = new Date();
   for (const sheet of sheets) addStyledSheet(wb, sheet);
   return Buffer.from(await wb.xlsx.writeBuffer());

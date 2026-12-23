@@ -24,13 +24,13 @@ const metaOf = (n: StorageNotification) => NOTIFICATION_META[n.type] || NOTIFICA
   <section class="mb-5" data-testid="dr-notifications">
     <div class="mb-2 flex items-center justify-between gap-3">
       <h4 class="flex items-center gap-2 text-sm font-semibold text-slate-800">
-        <Bell :size="15" class="text-indigo-600" /> {{ t('storage.drNotifications') }}
+        <Bell :size="15" class="text-brand-600" /> {{ t('storage.drNotifications') }}
         <span v-if="unreadCount" class="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="dr-unread-count">{{ formatNumber(unreadCount) }}</span>
       </h4>
       <button
         v-if="unreadCount"
         type="button"
-        class="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+        class="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50"
         data-testid="dr-mark-all"
         @click="emit('read-all')"
       >
@@ -43,7 +43,7 @@ const metaOf = (n: StorageNotification) => NOTIFICATION_META[n.type] || NOTIFICA
         v-for="n in notifications"
         :key="n.id"
         class="relative flex items-start gap-3 px-3.5 py-3 transition"
-        :class="n.read_at ? 'bg-white' : 'cursor-pointer bg-indigo-50/70 hover:bg-indigo-50'"
+        :class="n.read_at ? 'bg-white' : 'cursor-pointer bg-brand-50/70 hover:bg-brand-50'"
         data-testid="dr-notification"
         :data-type="n.type"
         :data-unread="n.read_at ? undefined : 'true'"
@@ -81,13 +81,13 @@ const metaOf = (n: StorageNotification) => NOTIFICATION_META[n.type] || NOTIFICA
           <p v-if="n.payload?.note" class="mt-1 rounded-lg bg-white/80 px-2 py-1 text-xs italic text-slate-500 ring-1 ring-slate-100">
             {{ n.payload.note }}
           </p>
-          <p class="mt-1 text-xs" :class="n.read_at ? 'text-slate-400' : 'font-semibold text-indigo-600'" :title="formatDate(n.created_at)" data-testid="dr-notification-time">
+          <p class="mt-1 text-xs" :class="n.read_at ? 'text-slate-400' : 'font-semibold text-brand-600'" :title="formatDate(n.created_at)" data-testid="dr-notification-time">
             {{ relativeAge(n.age_seconds) }}
           </p>
         </div>
 
         <!-- Unread dot -->
-        <span v-if="!n.read_at" class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-indigo-600" data-testid="dr-unread-dot" />
+        <span v-if="!n.read_at" class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-brand-600" data-testid="dr-unread-dot" />
       </li>
     </ul>
   </section>

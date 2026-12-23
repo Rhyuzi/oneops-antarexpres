@@ -530,13 +530,13 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                 class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm transition"
                 :class="
                   selectedRoleId === role.id
-                    ? 'bg-indigo-50 text-indigo-700'
+                    ? 'bg-brand-50 text-brand-700'
                     : 'text-slate-600 hover:bg-slate-100'
                 "
                 :data-role="role.name"
                 @click="selectedRoleId = role.id"
               >
-                <ShieldCheck :size="16" class="shrink-0" :class="role.is_active ? 'text-indigo-500' : 'text-slate-300'" />
+                <ShieldCheck :size="16" class="shrink-0" :class="role.is_active ? 'text-brand-500' : 'text-slate-300'" />
                 <div class="min-w-0 flex-1">
                   <p class="truncate font-semibold capitalize">{{ role.name.replace(/_/g, ' ') }}</p>
                   <p class="text-xs text-slate-400">
@@ -592,7 +592,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
               v-for="tabItem in TABS"
               :key="tabItem.key"
               class="-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition"
-              :class="tab === tabItem.key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'"
+              :class="tab === tabItem.key ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'"
               @click="tab = tabItem.key"
             >
               {{ t(tabItem.label) }}
@@ -641,7 +641,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                   <label class="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-500">
                     <input
                       type="checkbox"
-                      class="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                      class="h-4 w-4 rounded border-slate-300 text-brand-600"
                       :checked="moduleAllChecked(mod.module)"
                       @change="toggleModuleAll(mod.module)"
                     />
@@ -656,7 +656,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                   >
                     <input
                       type="checkbox"
-                      class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
+                      class="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600"
                       :checked="draftPerms.has(perm.key)"
                       :data-perm="perm.key"
                       @change="togglePerm(perm.key)"
@@ -674,7 +674,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
 
           <!-- TAB: folder permissions -->
           <div v-if="tab === 'folders'">
-            <p class="mb-3 rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+            <p class="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">
               {{ t('access.folderInfo') }}
             </p>
             <div class="flex flex-col gap-4 sm:flex-row">
@@ -690,11 +690,11 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                 >
                   <div
                     class="my-0.5 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-sm"
-                    :class="selectedFolderId === f.id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'"
+                    :class="selectedFolderId === f.id ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'"
                   >
                     <Folder :size="15" class="shrink-0 text-amber-500" />
                     <span class="truncate">{{ f.name }}</span>
-                    <span v-if="folderExplicit[f.id]" class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" :title="t('access.explicitOverrideTitle')" />
+                    <span v-if="folderExplicit[f.id]" class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500" :title="t('access.explicitOverrideTitle')" />
                   </div>
                 </button>
               </div>
@@ -711,7 +711,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                   <div class="mb-3 flex items-center gap-2">
                     <FolderOpen :size="18" class="text-amber-500" />
                     <p class="font-semibold text-slate-800">{{ selectedFolder?.name }}</p>
-                    <span v-if="folderExplicit[selectedFolderId]" class="chip bg-indigo-100 text-indigo-700">{{ t('access.explicitOverride') }}</span>
+                    <span v-if="folderExplicit[selectedFolderId]" class="chip bg-brand-100 text-brand-700">{{ t('access.explicitOverride') }}</span>
                     <span v-else class="chip bg-slate-100 text-slate-500">{{ t('access.inheriting') }}</span>
                   </div>
 
@@ -720,11 +720,11 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
                       v-for="cap in FOLDER_CAPS"
                       :key="cap.key"
                       class="flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm"
-                      :class="folderDraft[cap.key] ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-600'"
+                      :class="folderDraft[cap.key] ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 text-slate-600'"
                     >
                       <input
                         type="checkbox"
-                        class="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                        class="h-4 w-4 rounded border-slate-300 text-brand-600"
                         :checked="folderDraft[cap.key]"
                         @change="toggleFolderCap(cap.key)"
                       />
@@ -776,7 +776,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
             </div>
             <ul v-else class="divide-y divide-slate-100 rounded-xl border border-slate-200">
               <li v-for="u in usersWithRole" :key="u.id" class="flex items-center gap-3 px-4 py-3">
-                <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">
+                <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-700">
                   {{ u.full_name.split(' ').slice(0, 2).map((p: string) => p[0]).join('').toUpperCase() }}
                 </div>
                 <div class="min-w-0 flex-1">
@@ -880,7 +880,7 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
               <input id="edit-role-desc" v-model="editRoleDesc" class="input" maxlength="200" />
             </div>
             <label v-if="!editRole.is_system" class="flex items-center gap-2.5 text-sm text-slate-700">
-              <input v-model="editRoleActive" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600" />
+              <input v-model="editRoleActive" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-brand-600" />
               {{ t('access.activeRoleLabel') }}
             </label>
             <div class="flex justify-end gap-3">
@@ -939,11 +939,11 @@ window.addEventListener('beforeunload', beforeUnloadGuard)
               v-for="role in roles"
               :key="role.id"
               class="flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm"
-              :class="editUserRoles.includes(role.name) ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-slate-200 text-slate-600'"
+              :class="editUserRoles.includes(role.name) ? 'border-brand-300 bg-brand-50 text-brand-800' : 'border-slate-200 text-slate-600'"
             >
               <input
                 type="checkbox"
-                class="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                class="h-4 w-4 rounded border-slate-300 text-brand-600"
                 :checked="editUserRoles.includes(role.name)"
                 :disabled="role.name === 'super_admin' && editUser.roles.includes('super_admin')"
                 @change="toggleRoleInEdit(role.name)"

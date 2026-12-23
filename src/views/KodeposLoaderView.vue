@@ -491,7 +491,7 @@ onUnmounted(() => {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-2 text-xl font-bold text-slate-900">
-          <Wand2 :size="22" class="text-indigo-600" /> {{ t('loader.title') }}
+          <Wand2 :size="22" class="text-brand-600" /> {{ t('loader.title') }}
         </h1>
         <p class="mt-1 text-sm text-slate-500">{{ t('loader.subtitle') }}</p>
       </div>
@@ -512,7 +512,7 @@ onUnmounted(() => {
               :key="m"
               type="button"
               class="rounded-md px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40"
-              :class="mode === m ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
+              :class="mode === m ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
               :aria-pressed="mode === m"
               :disabled="busy || (m === 'api' && !canRecheck)"
               :title="m === 'api' && !canRecheck ? t('loader.noRecheckPermission') : undefined"
@@ -604,7 +604,7 @@ onUnmounted(() => {
             type="button"
             role="switch"
             class="relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-50"
-            :class="convertWeight ? 'bg-indigo-600' : 'bg-slate-300'"
+            :class="convertWeight ? 'bg-brand-600' : 'bg-slate-300'"
             :aria-checked="convertWeight"
             :disabled="busy"
             @click="convertWeight = !convertWeight"
@@ -726,7 +726,7 @@ onUnmounted(() => {
               <span>{{ t('loader.jobFound', { success: formatNumber(job.progress.success), failed: formatNumber(job.progress.failed) }) }}</span>
             </div>
             <div class="h-2 overflow-hidden rounded-full bg-slate-100">
-              <div class="h-full rounded-full bg-indigo-500 transition-all" :style="{ width: `${job.status === 'done' ? 100 : jobPercent}%` }" />
+              <div class="h-full rounded-full bg-brand-500 transition-all" :style="{ width: `${job.status === 'done' ? 100 : jobPercent}%` }" />
             </div>
           </div>
           <p v-if="job.status === 'processing'" class="flex items-center gap-2 text-xs text-slate-500">
@@ -762,7 +762,7 @@ onUnmounted(() => {
 
       <!-- Reference -->
       <section class="card space-y-4 p-5">
-        <h2 class="section-title flex items-center gap-2"><Database :size="18" class="text-indigo-600" /> {{ t('loader.referenceCard') }}</h2>
+        <h2 class="section-title flex items-center gap-2"><Database :size="18" class="text-brand-600" /> {{ t('loader.referenceCard') }}</h2>
         <p v-if="summaryError" class="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ summaryError }}</p>
         <template v-else-if="summary">
           <p v-if="!summary.total" class="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{{ t('loader.referenceEmpty') }}</p>

@@ -40,7 +40,7 @@ async function pick(role: string | null): Promise<void> {
           class="flex w-full items-center gap-2.5 rounded-lg text-left text-sm transition disabled:cursor-not-allowed"
           :class="[
             props.dense ? 'px-2 py-1.5' : 'px-3 py-2',
-            authStore.activeRole === o.role ? 'bg-indigo-50 font-semibold text-indigo-700' : 'text-slate-700 hover:bg-slate-100',
+            authStore.activeRole === o.role ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-slate-100',
           ]"
           @click="pick(o.role)"
         >
@@ -50,7 +50,7 @@ async function pick(role: string | null): Promise<void> {
             <span class="block truncate" :class="{ capitalize: o.role !== null }">{{ o.label }}</span>
             <span v-if="o.hint && !props.dense" class="block truncate text-xs font-normal text-slate-400">{{ o.hint }}</span>
           </span>
-          <Loader2 v-if="state.pendingRole === o.role" :size="15" class="shrink-0 animate-spin text-indigo-500" />
+          <Loader2 v-if="state.pendingRole === o.role" :size="15" class="shrink-0 animate-spin text-brand-500" />
           <Check v-else-if="authStore.activeRole === o.role" :size="15" class="shrink-0" />
         </button>
       </li>

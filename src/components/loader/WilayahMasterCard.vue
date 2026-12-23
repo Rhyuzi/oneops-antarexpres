@@ -18,7 +18,7 @@ const canManage = computed(() => authStore.can('master_data.manage'))
 
 <template>
   <section class="card space-y-3 p-5" data-testid="wilayah-master">
-    <h2 class="section-title flex items-center gap-2"><Landmark :size="18" class="text-indigo-600" /> {{ t('loader.wilayahMasterTitle') }}</h2>
+    <h2 class="section-title flex items-center gap-2"><Landmark :size="18" class="text-brand-600" /> {{ t('loader.wilayahMasterTitle') }}</h2>
     <p class="text-xs text-slate-500">{{ t('loader.wilayahMasterHint') }}</p>
 
     <p v-if="props.error" class="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ props.error }}</p>

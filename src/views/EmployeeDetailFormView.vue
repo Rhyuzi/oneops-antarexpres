@@ -193,7 +193,7 @@ const statusBadge = (s: string): string => (s === 'filled' ? 'bg-emerald-100 tex
     <div class="mx-auto w-full max-w-3xl">
       <div class="mb-4 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3">
-          <div class="rounded-2xl bg-indigo-600 p-2.5 text-white shadow-lg shadow-indigo-200"><IdCard :size="22" /></div>
+          <div class="rounded-2xl bg-brand-600 p-2.5 text-white shadow-lg shadow-brand-200"><IdCard :size="22" /></div>
           <div class="min-w-0">
             <h1 class="text-lg font-bold text-slate-900 sm:text-xl">{{ t('employeeForm.title') }}</h1>
             <p class="text-xs text-slate-500 sm:text-sm">{{ t('employeeForm.subtitle') }}</p>
@@ -203,7 +203,7 @@ const statusBadge = (s: string): string => (s === 'filled' ? 'bg-emerald-100 tex
       </div>
 
       <ol class="mb-4 grid grid-cols-3 gap-2 text-center text-[11px] font-medium sm:text-xs" :aria-label="t('employeeForm.title')">
-        <li v-for="(s, i) in (['search', 'confirm', 'form'] as const)" :key="s" class="rounded-full px-2 py-1" :class="step === s || (step === 'done' && i === 2) || (step === 'blocked' && i === 1) ? 'bg-indigo-600 text-white' : 'bg-white text-slate-500'">
+        <li v-for="(s, i) in (['search', 'confirm', 'form'] as const)" :key="s" class="rounded-full px-2 py-1" :class="step === s || (step === 'done' && i === 2) || (step === 'blocked' && i === 1) ? 'bg-brand-600 text-white' : 'bg-white text-slate-500'">
           {{ i + 1 }}. {{ t(`employeeForm.step.${s}` as MessageKey) }}
         </li>
       </ol>
@@ -227,7 +227,7 @@ const statusBadge = (s: string): string => (s === 'filled' ? 'bg-emerald-100 tex
             v-for="r in results"
             :key="r.id"
             type="button"
-            class="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50"
+            class="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 text-left transition hover:border-brand-300 hover:bg-brand-50"
             :data-testid="`ef-result-${r.id}`"
             @click="choose(r)"
           >
@@ -323,7 +323,7 @@ const statusBadge = (s: string): string => (s === 'filled' ? 'bg-emerald-100 tex
             <fieldset class="sm:col-span-2">
               <legend class="label">{{ t('employeeForm.f.bank') }} <span class="text-rose-500">*</span></legend>
               <div class="grid grid-cols-2 gap-2 sm:max-w-xs">
-                <label v-for="bk in (['BCA', 'BRI'] as const)" :key="bk" class="flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold" :class="form.bank === bk ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-700'">
+                <label v-for="bk in (['BCA', 'BRI'] as const)" :key="bk" class="flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold" :class="form.bank === bk ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-700'">
                   <input v-model="form.bank" type="radio" name="bank" :value="bk" class="sr-only" :data-testid="`ef-bank-${bk}`" /> {{ bk }}
                 </label>
               </div>

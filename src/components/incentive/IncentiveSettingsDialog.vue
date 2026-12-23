@@ -186,7 +186,7 @@ const save = useAsyncAction(async () => {
         <section>
           <div class="mb-2 flex items-center justify-between gap-3">
             <h4 class="text-sm font-semibold text-slate-800">{{ t('incentive.st.matrix') }}</h4>
-            <button v-if="!readOnly" type="button" class="flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline" @click="resetMatrix">
+            <button v-if="!readOnly" type="button" class="flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline" @click="resetMatrix">
               <RotateCcw :size="13" /> {{ t('incentive.st.resetDefaults') }}
             </button>
           </div>
@@ -307,7 +307,7 @@ const save = useAsyncAction(async () => {
                       v-for="h in g.hubs"
                       :key="h.id"
                       class="flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs"
-                      :class="c.hub_ids.includes(h.id) ? 'border-indigo-400 bg-indigo-50 text-indigo-800' : owner.has(h.id) ? 'border-slate-200 text-slate-300' : 'border-slate-200 bg-white text-slate-600'"
+                      :class="c.hub_ids.includes(h.id) ? 'border-brand-400 bg-brand-50 text-brand-800' : owner.has(h.id) ? 'border-slate-200 text-slate-300' : 'border-slate-200 bg-white text-slate-600'"
                     >
                       <input type="checkbox" class="rounded border-slate-300" :checked="c.hub_ids.includes(h.id)" :disabled="owner.has(h.id) && owner.get(h.id) !== ci" @change="toggleHub(ci, h.id)" />
                       {{ h.hub }}

@@ -19,7 +19,7 @@ const toneClasses = computed(() => {
     case 'info':
       return 'bg-sky-100 text-sky-700'
     default:
-      return 'bg-indigo-100 text-indigo-700'
+      return 'bg-brand-100 text-brand-700'
   }
 })
 </script>

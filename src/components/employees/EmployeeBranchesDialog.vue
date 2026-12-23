@@ -155,7 +155,7 @@ async function removeDept(b: EmployeeBranch, id: number, name: string): Promise<
                 </td>
                 <td class="px-3 py-2 text-right text-slate-700">{{ formatNumber(b.employees) }}</td>
                 <td class="whitespace-nowrap px-3 py-2 text-right">
-                  <button type="button" class="rounded p-1.5 text-slate-400 hover:text-indigo-600" :aria-label="`${t('common.edit')} — ${b.name}`" @click="openForm(b)"><Pencil :size="15" /></button>
+                  <button type="button" class="rounded p-1.5 text-slate-400 hover:text-brand-600" :aria-label="`${t('common.edit')} — ${b.name}`" @click="openForm(b)"><Pencil :size="15" /></button>
                   <button v-if="!b.employees && !b.departments.length" type="button" class="rounded p-1.5 text-slate-400 hover:text-rose-600" :aria-label="`${t('common.delete')} — ${b.name}`" @click="ops.run(`b${b.id}`, 'delete', () => removeBranch(b))"><Trash2 :size="15" /></button>
                 </td>
               </tr>

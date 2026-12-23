@@ -44,7 +44,7 @@ onMounted(load)
 <template>
   <section class="card space-y-3 p-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="section-title flex items-center gap-2"><Building2 :size="18" class="text-indigo-600" /> {{ t('loader.hubTitle') }}</h2>
+      <h2 class="section-title flex items-center gap-2"><Building2 :size="18" class="text-brand-600" /> {{ t('loader.hubTitle') }}</h2>
       <router-link v-if="canManage" class="btn btn-secondary px-3 py-1.5 text-xs" :to="{ name: 'master-data-hubs' }">
         <Settings2 :size="14" /> {{ t('loader.manageInMasterData') }}
       </router-link>

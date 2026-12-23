@@ -149,7 +149,7 @@ const REQUEST = {
     assert.strictEqual((html.match(/data-unread="true"/g) || []).length, 2);
     assert.ok(/data-testid="dr-unread-count"[^>]*>2</.test(html));
     assert.ok(html.includes("Mark all as read"));
-    assert.ok(/bg-indigo-50\/70/.test(html), "unread background");
+    assert.ok(/bg-brand-50\/70/.test(html), "unread background");
     const allRead = await render(M.NotificationFeed, { notifications: NOTIFS.map((n) => ({ ...n, read_at: "2026-11-30 11:00:00" })) });
     assert.strictEqual(count(allRead, "dr-unread-dot"), 0);
     assert.ok(!allRead.includes("Mark all as read") && !allRead.includes('data-testid="dr-unread-count"'));

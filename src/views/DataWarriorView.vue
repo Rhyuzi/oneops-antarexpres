@@ -827,7 +827,7 @@ function folderMenuId(f: StorageFolder): string {
       <div class="min-w-0 flex-1">
         <div
           class="card flex min-h-[400px] flex-col p-4 sm:p-5"
-          :class="{ 'ring-2 ring-indigo-400': dragOver }"
+          :class="{ 'ring-2 ring-brand-400': dragOver }"
           data-testid="drop-zone"
           @dragover.prevent="dragOver = dropAllowed"
           @dragleave="dragOver = false"
@@ -839,7 +839,7 @@ function folderMenuId(f: StorageFolder): string {
             <nav class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-sm">
               <button
                 class="flex shrink-0 items-center gap-1.5 font-medium"
-                :class="isRoot ? 'text-indigo-700' : 'text-slate-500 hover:text-slate-800'"
+                :class="isRoot ? 'text-brand-700' : 'text-slate-500 hover:text-slate-800'"
                 @click="store.navigateTo('root')"
               >
                 <HardDrive :size="15" /> {{ t('storage.root') }}
@@ -850,7 +850,7 @@ function folderMenuId(f: StorageFolder): string {
                   class="shrink-0 font-medium"
                   :class="
                     crumb.id === store.state.currentFolderId
-                      ? 'text-indigo-700'
+                      ? 'text-brand-700'
                       : 'text-slate-500 hover:text-slate-800'
                   "
                   @click="store.navigateTo(crumb.id)"
@@ -897,7 +897,7 @@ function folderMenuId(f: StorageFolder): string {
             <div class="flex overflow-hidden rounded-xl border border-slate-300">
               <button
                 class="p-2 transition"
-                :class="store.state.viewMode === 'grid' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-400 hover:bg-slate-50'"
+                :class="store.state.viewMode === 'grid' ? 'bg-brand-50 text-brand-700' : 'text-slate-400 hover:bg-slate-50'"
                 :title="t('storage.gridView')"
                 :aria-label="t('storage.gridView')"
                 @click="store.setViewMode('grid')"
@@ -906,7 +906,7 @@ function folderMenuId(f: StorageFolder): string {
               </button>
               <button
                 class="p-2 transition"
-                :class="store.state.viewMode === 'list' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-400 hover:bg-slate-50'"
+                :class="store.state.viewMode === 'list' ? 'bg-brand-50 text-brand-700' : 'text-slate-400 hover:bg-slate-50'"
                 :title="t('storage.listView')"
                 :aria-label="t('storage.listView')"
                 @click="store.setViewMode('list')"
@@ -919,10 +919,10 @@ function folderMenuId(f: StorageFolder): string {
           <!-- Permission bar -->
           <div
             v-if="canManagePerms"
-            class="mb-4 flex items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5"
+            class="mb-4 flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5"
             data-testid="permission-bar"
           >
-            <p class="text-sm text-indigo-800">
+            <p class="text-sm text-brand-800">
               {{ t('storage.youManagePermissions') }}
             </p>
             <button
@@ -965,11 +965,11 @@ function folderMenuId(f: StorageFolder): string {
               </button>
               <span class="hidden text-xs text-slate-400 md:inline">{{ t('storage.selModeHint') }}</span>
             </div>
-            <div v-else class="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2" :class="selectedKeys.length ? 'border-indigo-200 bg-indigo-50' : 'border-slate-200 bg-white'" data-testid="selection-bar">
+            <div v-else class="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-3 rounded-xl border px-3 py-2" :class="selectedKeys.length ? 'border-brand-200 bg-brand-50' : 'border-slate-200 bg-white'" data-testid="selection-bar">
               <label class="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
                 <input
                   type="checkbox"
-                  class="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                  class="h-4 w-4 rounded border-slate-300 text-brand-600"
                   data-testid="select-all"
                   :checked="allState === 'all'"
                   :indeterminate="allState === 'some'"
@@ -978,7 +978,7 @@ function folderMenuId(f: StorageFolder): string {
                 />
                 {{ t('storage.selAll') }}
               </label>
-              <span v-if="selectedKeys.length" class="text-sm font-semibold text-indigo-800" data-testid="selected-count">
+              <span v-if="selectedKeys.length" class="text-sm font-semibold text-brand-800" data-testid="selected-count">
                 {{ t('storage.selCount', { count: formatNumber(selectedKeys.length) }) }}
               </span>
               <span v-else class="hidden text-xs text-slate-400 md:inline">{{ t('storage.selHint') }}</span>
@@ -1033,8 +1033,8 @@ function folderMenuId(f: StorageFolder): string {
                 <div
                   v-for="folder in visibleFolders"
                   :key="folder.id"
-                  class="group relative flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 transition hover:border-indigo-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                  :class="isMarked(folderKey(folder.id)) ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white'"
+                  class="group relative flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 transition hover:border-brand-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 select-none"
+                  :class="isMarked(folderKey(folder.id)) ? 'border-brand-400 bg-brand-50 ring-1 ring-brand-300' : 'border-slate-200 bg-white'"
                   :data-item-key="folderKey(folder.id)"
                   :data-selected="isSelected(folderKey(folder.id)) ? 'true' : undefined"
                   :data-marked="isMarked(folderKey(folder.id)) ? 'true' : undefined"
@@ -1048,7 +1048,7 @@ function folderMenuId(f: StorageFolder): string {
                   <input
                     v-if="selectMode"
                     type="checkbox"
-                    class="h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
+                    class="h-4 w-4 shrink-0 rounded border-slate-300 text-brand-600"
                     data-testid="item-checkbox"
                     tabindex="-1"
                     :checked="isSelected(folderKey(folder.id))"
@@ -1155,8 +1155,8 @@ function folderMenuId(f: StorageFolder): string {
                 <div
                   v-for="folder in visibleFolders"
                   :key="folder.id"
-                  class="group relative flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                  :class="isMarked(folderKey(folder.id)) ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : 'hover:bg-slate-50'"
+                  class="group relative flex cursor-pointer items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 select-none"
+                  :class="isMarked(folderKey(folder.id)) ? 'bg-brand-50 ring-1 ring-inset ring-brand-400' : 'hover:bg-slate-50'"
                   :data-item-key="folderKey(folder.id)"
                   :data-selected="isSelected(folderKey(folder.id)) ? 'true' : undefined"
                   :data-marked="isMarked(folderKey(folder.id)) ? 'true' : undefined"
@@ -1170,7 +1170,7 @@ function folderMenuId(f: StorageFolder): string {
                   <input
                     v-if="selectMode"
                     type="checkbox"
-                    class="h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
+                    class="h-4 w-4 shrink-0 rounded border-slate-300 text-brand-600"
                     data-testid="item-checkbox"
                     tabindex="-1"
                     :checked="isSelected(folderKey(folder.id))"
@@ -1283,8 +1283,8 @@ function folderMenuId(f: StorageFolder): string {
                 <div
                   v-for="file in store.state.files"
                   :key="file.id"
-                  class="group relative flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 transition hover:border-indigo-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                  :class="isMarked(fileKey(file.id)) ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white'"
+                  class="group relative flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 transition hover:border-brand-300 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 select-none"
+                  :class="isMarked(fileKey(file.id)) ? 'border-brand-400 bg-brand-50 ring-1 ring-brand-300' : 'border-slate-200 bg-white'"
                   :data-item-key="fileKey(file.id)"
                   :data-selected="isSelected(fileKey(file.id)) ? 'true' : undefined"
                   :data-marked="isMarked(fileKey(file.id)) ? 'true' : undefined"
@@ -1299,7 +1299,7 @@ function folderMenuId(f: StorageFolder): string {
                     <input
                       v-if="selectMode"
                       type="checkbox"
-                      class="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
+                      class="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-brand-600"
                       data-testid="item-checkbox"
                       tabindex="-1"
                       :checked="isSelected(fileKey(file.id))"
@@ -1318,7 +1318,7 @@ function folderMenuId(f: StorageFolder): string {
                       </p>
                     </div>
                   </div>
-                  <p v-if="file.folder_path" class="flex items-center gap-1 truncate text-xs text-indigo-600" :title="file.folder_path" data-testid="file-folder-path">
+                  <p v-if="file.folder_path" class="flex items-center gap-1 truncate text-xs text-brand-600" :title="file.folder_path" data-testid="file-folder-path">
                     <FolderOpen :size="12" class="shrink-0" /> <span class="truncate">{{ file.folder_path }}</span>
                   </p>
                   <p class="truncate text-xs text-slate-400">
@@ -1416,8 +1416,8 @@ function folderMenuId(f: StorageFolder): string {
                     <tr
                       v-for="file in store.state.files"
                       :key="file.id"
-                      class="group cursor-pointer border-b border-slate-100 last:border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 select-none"
-                      :class="isMarked(fileKey(file.id)) ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-400' : 'hover:bg-slate-50'"
+                      class="group cursor-pointer border-b border-slate-100 last:border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 select-none"
+                      :class="isMarked(fileKey(file.id)) ? 'bg-brand-50 ring-1 ring-inset ring-brand-400' : 'hover:bg-slate-50'"
                       :data-item-key="fileKey(file.id)"
                       :data-selected="isSelected(fileKey(file.id)) ? 'true' : undefined"
                   :data-marked="isMarked(fileKey(file.id)) ? 'true' : undefined"
@@ -1433,7 +1433,7 @@ function folderMenuId(f: StorageFolder): string {
                           <input
                             v-if="selectMode"
                             type="checkbox"
-                            class="h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600"
+                            class="h-4 w-4 shrink-0 rounded border-slate-300 text-brand-600"
                             data-testid="item-checkbox"
                             tabindex="-1"
                             :checked="isSelected(fileKey(file.id))"
@@ -1446,7 +1446,7 @@ function folderMenuId(f: StorageFolder): string {
                             <span class="block max-w-[280px] truncate font-medium text-slate-800" :title="file.file_name">
                               {{ file.file_name }}
                             </span>
-                            <span v-if="file.folder_path" class="flex max-w-[280px] items-center gap-1 truncate text-xs text-indigo-600" :title="file.folder_path" data-testid="file-folder-path">
+                            <span v-if="file.folder_path" class="flex max-w-[280px] items-center gap-1 truncate text-xs text-brand-600" :title="file.folder_path" data-testid="file-folder-path">
                               <FolderOpen :size="12" class="shrink-0" /> <span class="truncate">{{ file.folder_path }}</span>
                             </span>
                           </span>
@@ -1564,7 +1564,7 @@ function folderMenuId(f: StorageFolder): string {
           </template>
 
           <!-- Drag & drop / paste progress -->
-          <div v-if="store.state.localUpload" class="mt-5 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm text-indigo-800" data-testid="local-upload-progress">
+          <div v-if="store.state.localUpload" class="mt-5 flex items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800" data-testid="local-upload-progress">
             <Loader2 :size="16" class="animate-spin" />
             <span>{{ store.state.localUpload.phase === 'folders' ? t('storage.dropPreparing') : t('storage.dropProgress', { done: formatNumber(store.state.localUpload.done), total: formatNumber(store.state.localUpload.total) }) }}</span>
           </div>
@@ -1596,7 +1596,7 @@ function folderMenuId(f: StorageFolder): string {
                 <div class="h-1.5 overflow-hidden rounded-full bg-slate-100">
                   <div
                     class="h-full rounded-full transition-all"
-                    :class="up.status === 'error' ? 'bg-rose-500' : up.status === 'done' ? 'bg-emerald-500' : 'bg-indigo-500'"
+                    :class="up.status === 'error' ? 'bg-rose-500' : up.status === 'done' ? 'bg-emerald-500' : 'bg-brand-500'"
                     :style="{ width: (up.status === 'done' ? 100 : up.progress) + '%' }"
                   />
                 </div>
