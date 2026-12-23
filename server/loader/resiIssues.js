@@ -34,6 +34,8 @@ const TEXT = {
     column: "ISSUE NOTE",
     phoneInvalid: "Invalid recipient phone number",
     phoneEmpty: "Recipient phone number missing",
+    kodeposInvalid: "Invalid recipient kodepos",
+    kodeposEmpty: "Recipient kodepos missing",
   },
   id: {
     duplicate: "Resi double (baris {rows})",
@@ -43,6 +45,8 @@ const TEXT = {
     column: "KETERANGAN ISSUE",
     phoneInvalid: "No HP penerima tidak valid",
     phoneEmpty: "No HP penerima kosong",
+    kodeposInvalid: "Kodepos penerima tidak valid",
+    kodeposEmpty: "Kodepos penerima kosong",
   },
 };
 const localeOf = (l) => (l === "en" ? "en" : "id"); // operators work in Indonesian by default
@@ -135,6 +139,12 @@ function phoneIssueText(issue, locale = "id") {
   return issue === "empty" ? T.phoneEmpty : issue === "invalid" ? T.phoneInvalid : "";
 }
 
+/** Kodepos issue of a row ("empty" | "invalid") → note in the given language (same shape as the phone note). */
+function kodeposIssueText(issue, locale = "id") {
+  const T = TEXT[localeOf(locale)];
+  return issue === "empty" ? T.kodeposEmpty : issue === "invalid" ? T.kodeposInvalid : "";
+}
+
 /** Issue list → one line in the given language ("" when there is none). */
 function issueText(issues, locale = "id") {
   const T = TEXT[localeOf(locale)];
@@ -150,4 +160,4 @@ function issueText(issues, locale = "id") {
     .join(T.separator);
 }
 
-module.exports = { TEXT, localeOf, invalidChars, resiText, trimResi, isInvisible, charLabel, analyzeResi, issueText, phoneIssueText };
+module.exports = { TEXT, localeOf, invalidChars, resiText, trimResi, isInvisible, charLabel, analyzeResi, issueText, phoneIssueText, kodeposIssueText };

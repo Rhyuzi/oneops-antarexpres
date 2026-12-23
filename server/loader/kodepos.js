@@ -121,6 +121,8 @@ function buildKodeposLookup(refRows, options = {}) {
   }
   /** Is this kodepos in the reference (any wilayah)? */
   lookupKodepos.isKnown = (kodepos) => knownKodepos.has(String(kodepos));
+  /** False when no reference is loaded: then "not in the reference" is never reported. */
+  lookupKodepos.hasReference = knownKodepos.size > 0;
   return lookupKodepos;
 }
 

@@ -151,6 +151,7 @@ function summarize(report, recheck) {
     kodeposFilled: report.kodepos.filled,
     kodeposMissing: report.kodepos.missing.map((m) => m.kecamatan),
     kodeposAmbiguous: report.kodepos.ambiguous.map((m) => m.kecamatan),
+    kodeposInvalid: report.kodeposIssueRows || 0,
     phonesFromSource: report.phone.fromRechecked,
     phonesInvalid: report.phone.invalid.length,
     unknownCod: report.unknownCod.length,

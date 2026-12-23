@@ -414,6 +414,7 @@ const warnings = computed(() => {
   add('loader.warnKodeposAmbiguous', r.kodepos.ambiguous.map((m) => `${m.kecamatan}: ${m.options.join(', ')}`))
   if (!r.recheck) add('loader.warnNotInRechecked', r.phone.notInRechecked)
   add('loader.warnPhoneInvalid', r.phone.invalid.map((p) => `${p.resi} — ${p.value || '∅'} (${p.issue === 'empty' ? t('loader.phoneEmpty') : t('loader.phoneInvalid')})`))
+  add('loader.warnKodeposInvalid', (r.kodepos.invalid || []).map((p) => `${p.resi} — ${p.value || '∅'} (${p.issue === 'empty' ? t('loader.kodeposEmpty') : t('loader.kodeposInvalid')})`))
   add('loader.warnUnknownCod', r.unknownCod.map((u) => `${u.resi} — ${u.value || '∅'}`))
   add('loader.warnNegative', r.negativeNilaiBarang.map((u) => `${u.resi} — ${formatNumber(Number(u.value))}`))
   add('loader.warnInvalidNumbers', r.invalidNumbers.map((u) => `${u.resi} — ${u.field}`))

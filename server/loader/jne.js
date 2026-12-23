@@ -92,7 +92,7 @@ function excelToday(now = new Date()) {
  *        older callers) NAMA PENGIRIM comes from the gerai/HUB master and
  *        KOTA PENGIRIM stays empty.
  */
-function buildJneSheet(result, { lookupKotaPenerima, senderPhone, service = "REG", date = excelToday(), sender = null, duplicateRows = null, rowNotes = null, issueHeader = "KETERANGAN ISSUE", phoneNote = null }) {
+function buildJneSheet(result, { lookupKotaPenerima, senderPhone, service = "REG", date = excelToday(), sender = null, duplicateRows = null, rowNotes = null, issueHeader = "KETERANGAN ISSUE", phoneNote = null, kodeposNote = null }) {
   const at = (name) => result.headers.findIndex((h) => h.trim().toLowerCase() === name.toLowerCase());
   const col = {
     resi: at("Resi"), berat: at("Berat"), penerima: at("Penerima"),
@@ -107,7 +107,7 @@ function buildJneSheet(result, { lookupKotaPenerima, senderPhone, service = "REG
 
   const highlightRows = new Set();
   // Row counters reported at the top level of the loader report.
-  const stats = { deskripsiDefaulted: 0, phoneIssueRows: 0 };
+  const stats = { deskripsiDefaulted: 0, phoneIssueRows: 0, kodeposIssueRows: 0 };
   const rows = result.rows.map((row, i) => {
     const meta = (result.meta && result.meta[i]) || { rowNumber: i + 2, geraiCode: "", geraiName: "" };
     if (duplicateRows && duplicateRows.has(meta.rowNumber)) highlightRows.add(i);
@@ -115,6 +115,11 @@ function buildJneSheet(result, { lookupKotaPenerima, senderPhone, service = "REG
     if (meta.phoneIssue) {
       highlightRows.add(i);
       stats.phoneIssueRows++;
+    }
+    // Missing / invalid kodepos: exactly the same treatment (row kept, red, note).
+    if (meta.kodeposIssue) {
+      highlightRows.add(i);
+      stats.kodeposIssueRows++;
     }
     const cod = String(v(row, col.cod)).trim();
     const kotaTujuan = String(v(row, col.kota));
@@ -159,6 +164,7 @@ function buildJneSheet(result, { lookupKotaPenerima, senderPhone, service = "REG
     const notes = [];
     if (rowNotes && rowNotes.has(meta.rowNumber)) notes.push(rowNotes.get(meta.rowNumber));
     if (meta.phoneIssue) notes.push(phoneNote ? phoneNote(meta.phoneIssue) : meta.phoneIssue);
+    if (meta.kodeposIssue) notes.push(kodeposNote ? kodeposNote(meta.kodeposIssue) : meta.kodeposIssue);
     const issue = notes.filter(Boolean).join(" | ");
     return [...JNE_HEADERS.map((h) => (h in values ? values[h] : "")), issue];
   });

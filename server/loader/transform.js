@@ -302,7 +302,7 @@ function transformTemplate(template, opts) {
     // filled = all rows with a kodepos; fromTemplate / fromAddress = how many of
     // them came from the template's own kodepos column / a 5-digit kodepos in
     // Alamat Penerima (instead of the kecamatan reference).
-    kodepos: { filled: 0, fromTemplate: 0, fromAddress: 0, missing: [], ambiguous: [] },
+    kodepos: { filled: 0, fromTemplate: 0, fromAddress: 0, missing: [], ambiguous: [], invalid: [] },
     phone: { fromRechecked: 0, notInRechecked: [], normalized: 0, invalid: [] },
     nilaiBarangDefaulted: 0,
     cod: 0,
@@ -427,11 +427,23 @@ function transformTemplate(template, opts) {
     const ai = c("Alamat Penerima");
     const missingCount = new Map();
     const ambiguous = new Map();
+    // Same handling as an invalid / missing phone (Rule 8): the row stays, the
+    // JNE sheet paints it red and writes the reason into KETERANGAN ISSUE.
+    //   "empty"   — no kodepos at all (template, reference and address gave none)
+    //   "invalid" — the template's value is not 5 digits (kept as typed), or 5
+    //               digits that are not in the kodepos reference
+    const flag = (row, issue, value) => {
+      pushCapped(report.kodepos.invalid, { resi: resiOf(row), value: String(value), issue });
+      const meta = rowMeta.get(row);
+      if (meta) meta.kodeposIssue = issue;
+    };
+    const known = (k) => typeof lookupKodepos.isKnown !== "function" || lookupKodepos.hasReference === false || lookupKodepos.isKnown(k);
     const values = sheet.rows.map((row) => {
       const own = tk >= 0 ? String(row[tk] === undefined || row[tk] === null ? "" : row[tk]).trim().replace(/\.0+$/, "") : "";
       if (/^[0-9]{5}$/.test(own)) {
         report.kodepos.filled++;
         report.kodepos.fromTemplate++;
+        if (!known(own)) flag(row, "invalid", own);
         return own;
       }
       const kecamatan = String(row[ki] === undefined || row[ki] === null ? "" : row[ki]).trim();
@@ -451,6 +463,11 @@ function transformTemplate(template, opts) {
       }
       if (res.status === "ambiguous") ambiguous.set(kecamatan, res.options || []);
       else missingCount.set(kecamatan || "(empty)", (missingCount.get(kecamatan || "(empty)") || 0) + 1);
+      if (own) {
+        flag(row, "invalid", own); // typed but not a kodepos: kept visible, like an invalid phone
+        return own;
+      }
+      flag(row, "empty", "");
       return "";
     });
     insertColumn(sheet, ki, "KODEPOS", values);

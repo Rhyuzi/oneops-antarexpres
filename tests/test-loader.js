@@ -852,12 +852,20 @@ test("JNE styling: Titillium Web 9, all borders, bold filled header, no formulas
   ws.eachRow((r, rn) => r.eachCell({ includeEmpty: true }, (cell) => {
     assert.strictEqual(cell.font.name, "Titillium Web");
     assert.strictEqual(cell.font.size, 9);
-    assert.strictEqual(Boolean(cell.font.bold), rn === 1);
+    // Red issue rows (double resi, phone or kodepos) bold their resi columns: only those besides the header.
+    const red = cell.fill && cell.fill.fgColor && cell.fill.fgColor.argb === "FFFFC7CE";
+    if (!red || rn === 1) assert.strictEqual(Boolean(cell.font.bold), rn === 1);
     for (const side of ["top", "left", "bottom", "right"]) assert.strictEqual(cell.border[side].style, "thin");
     assert.ok(!(cell.value && typeof cell.value === "object" && "formula" in cell.value));
   }));
   assert.strictEqual(ws.getRow(1).getCell(1).fill.fgColor.argb, "FFF7C7AC");
   assert.strictEqual(ws.getRow(2).getCell(JNE_HEADERS.indexOf("NO HANDPHONE PENGIRIM") + 1).numFmt, "0");
+  // Kecamatan "Nowhere" has no kodepos: that row (and only it) is red with the kodepos note.
+  const redRows = [];
+  ws.eachRow((r, rn) => {
+    if (rn > 1 && r.getCell(1).fill && r.getCell(1).fill.fgColor && r.getCell(1).fill.fgColor.argb === "FFFFC7CE") redRows.push(String(r.getCell(JNE_HEADERS.indexOf("NO RESI SICEPAT") + 1).value) + ":" + r.getCell(JNE_HEADERS.length + 1).value);
+  });
+  assert.deepStrictEqual(redRows, ["2:Kodepos penerima kosong"]); // resi 000000000002 (stored as a number)
 });
 test("JNE + weight switch: BERAT/KG and HARGA BARANG follow the switch", async () => {
   const on = jneRows(await readBack((await jneRun()).buffer));

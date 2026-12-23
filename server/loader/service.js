@@ -14,7 +14,7 @@ const { loadKotaMap } = require("./settings");
 const { buildHubLookup, loadHubs } = require("./hubs");
 const { buildJneSheet, JNE_SHEET, JNE_SHEET_STYLE, ISSUE_HEADER_FILL } = require("./jne");
 const { findDuplicateResi, summarizeDuplicates } = require("./duplicates");
-const { analyzeResi, issueText, phoneIssueText, TEXT: ISSUE_TEXT, localeOf } = require("./resiIssues");
+const { analyzeResi, issueText, phoneIssueText, kodeposIssueText, TEXT: ISSUE_TEXT, localeOf } = require("./resiIssues");
 
 const ISSUE_LIST_CAP = 500;
 /** Rows with a resi issue, JSON-safe (UI panel + 409 details). */
@@ -103,6 +103,7 @@ async function buildLoaderFile({
     rowNotes,
     issueHeader: ISSUE_TEXT[localeOf(locale)].column,
     phoneNote: (issue) => phoneIssueText(issue, locale),
+    kodeposNote: (issue) => kodeposIssueText(issue, locale),
     ...(date ? { date } : {}),
   });
   const buffer = await writeWorkbook([{
@@ -121,6 +122,8 @@ async function buildLoaderFile({
       // DESKRIPSI BARANG blank → PAKET; rows kept with an invalid / missing phone (red + note).
       deskripsiDefaulted: jne.stats.deskripsiDefaulted,
       phoneIssueRows: jne.stats.phoneIssueRows,
+      // Same for a missing / invalid kodepos (red + note).
+      kodeposIssueRows: jne.stats.kodeposIssueRows,
       sheets: [JNE_SHEET],
       senderPhone,
       columns: jne.headers, // the 34 JNE columns + the issue note column

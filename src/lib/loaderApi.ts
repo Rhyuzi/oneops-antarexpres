@@ -32,13 +32,15 @@ export interface LoaderReport {
   nonCod: number
   columns: string[]
   weight: { conversion?: boolean; normalized: number; unchanged: number; belowThreshold: number; guardSkipped: number; zeroToOne?: number; invalid: ResiValue[] }
-  kodepos: { filled: number; fromTemplate?: number; fromAddress?: number; missing: Array<{ kecamatan: string; count: number }>; ambiguous: Array<{ kecamatan: string; options: string[] }> }
+  kodepos: { filled: number; fromTemplate?: number; fromAddress?: number; missing: Array<{ kecamatan: string; count: number }>; ambiguous: Array<{ kecamatan: string; options: string[] }>; invalid?: ResiValue[] }
   phone: { fromRechecked: number; notInRechecked: string[]; normalized: number; invalid: ResiValue[] }
   nilaiBarangDefaulted: number
   /** DESKRIPSI BARANG blank → "PAKET". */
   deskripsiDefaulted?: number
   /** Rows kept with an invalid / missing recipient phone (red + note in the file). */
   phoneIssueRows?: number
+  /** Rows kept with a missing / invalid kodepos (red + note in the file, like a phone issue). */
+  kodeposIssueRows?: number
   unknownCod: ResiValue[]
   negativeNilaiBarang: ResiValue[]
   invalidNumbers: ResiValue[]

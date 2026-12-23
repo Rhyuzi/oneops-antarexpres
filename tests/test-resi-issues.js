@@ -186,7 +186,17 @@ test("loader.resiIssue.* in en.ts / id.ts match the texts written into the file"
     assert.strictEqual(ui.duplicate, srv.duplicate, `${lang} duplicate`);
     assert.strictEqual(ui.invalid, srv.invalid, `${lang} invalid`);
     assert.strictEqual(ui.separator, srv.separator, `${lang} separator`);
+    // Kodepos notes: same shape as the phone notes; the result page has its own words for both.
+    assert.ok(srv.kodeposEmpty && srv.kodeposInvalid, `${lang} kodepos texts`);
+    assert.strictEqual(R.kodeposIssueText("empty", lang), srv.kodeposEmpty);
+    assert.strictEqual(R.kodeposIssueText("invalid", lang), srv.kodeposInvalid);
+    assert.strictEqual(R.kodeposIssueText("other", lang), "");
+    const L = mod.exports[lang].loader;
+    assert.ok(L.warnKodeposInvalid && L.kodeposEmpty && L.kodeposInvalid, `${lang} UI kodepos keys`);
+    assert.ok(L.warnKodeposInvalid.includes("KETERANGAN ISSUE") && L.warnPhoneInvalid.includes("KETERANGAN ISSUE"), `${lang} same wording as the phone warning`);
   }
+  assert.strictEqual(R.TEXT.id.kodeposEmpty, "Kodepos penerima kosong");
+  assert.strictEqual(R.TEXT.en.kodeposInvalid, "Invalid recipient kodepos");
 });
 
 (async () => {

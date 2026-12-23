@@ -6,6 +6,7 @@
  *   3. DESKRIPSI BARANG blank → PAKET
  *   4–6. CATEGORY / KOTA PENGIRIM / NAMA PENGIRIM centred
  *   7. TGL DROP = Date (dd/mm/yyyy), centred
+ *   2b. missing / invalid kodepos: row kept, red, note — identical to the phone case
  *   8. KODE POS PENERIMA: template kodepos column, kecamatan variants,
  *      5-digit kodepos in the address (incl. Tasikmalaya cases)
  *
@@ -18,7 +19,7 @@ const ExcelJS = require("exceljs");
 const { processLoader } = require("../server/loader/service");
 const { buildKodeposLookup, kecamatanVariants, kodeposFromText } = require("../server/loader/kodepos");
 const { transformTemplate } = require("../server/loader/transform");
-const { JNE_HEADERS } = require("../server/loader/jne");
+const { JNE_HEADERS, JNE_SHEET_STYLE } = require("../server/loader/jne");
 const { senderFor } = require("../server/loader/wilayah");
 
 let passed = 0;
@@ -142,6 +143,75 @@ test("phone note joins the resi notes with ' | ' and follows the language", asyn
     row({ ...base, Resi: "31!", "No HP Penerima": "999" }),
   ], { locale: "en" });
   assert.strictEqual(rows[0].ISSUE, "Invalid characters: ! (digits only) | Invalid recipient phone number");
+});
+
+section("2b. Missing / invalid kodepos: row kept + red + note — exactly like an invalid phone");
+const RED = "FFFFC7CE";
+/** Every style that matters for "red" (fill, font, border) of each cell of a row, by column. */
+const styleOf = (r) => [...JNE_HEADERS, "ISSUE"].map((h, i) => {
+  const c = r.__row.getCell(i + 1);
+  return { h, fill: fillOf(c), font: c.font ? { bold: Boolean(c.font.bold), color: c.font.color ? c.font.color.argb : null } : null, border: c.border ? JSON.stringify(c.border) : null };
+});
+test("mixed file (valid + phone issue + kodepos issues): issue rows red with the same style; valid rows untouched; nothing dropped", async () => {
+  const headers = [...HEADERS, "Kode Pos"];
+  const { rows, report } = await run([
+    row({ ...base, Resi: "201", "Kode Pos": "" }, headers), // valid: Cihideung → 46121
+    row({ ...base, Resi: "202", "No HP Penerima": "12345", "Kode Pos": "" }, headers), // phone invalid only
+    row({ ...base, Resi: "203", "Kecamatan Tujuan": "Antah Berantah", "Alamat Penerima": "Jl. Y", "Kode Pos": "" }, headers), // kodepos empty
+    row({ ...base, Resi: "204", "Kecamatan Tujuan": "Antah Berantah", "Kode Pos": "4612" }, headers), // kodepos not 5 digits
+    row({ ...base, Resi: "205", "Kode Pos": "99999" }, headers), // 5 digits, not in the reference
+    row({ ...base, Resi: "206", "Kecamatan Tujuan": "Tamansari", "Alamat Penerima": "Jl. Mangin", "Kode Pos": "" }, headers), // ambiguous → empty
+  ], { headers });
+  assert.strictEqual(rows.length, 6, "no row dropped");
+  const by = (r) => byResi(rows, r);
+  assert.deepStrictEqual(["201", "202", "203", "204", "205", "206"].map((r) => by(r).ISSUE), [
+    null, "No HP penerima tidak valid", "Kodepos penerima kosong", "Kodepos penerima tidak valid", "Kodepos penerima tidak valid", "Kodepos penerima kosong",
+  ]);
+  assert.deepStrictEqual(["201", "203", "204", "205", "206"].map((r) => by(r)["KODE POS PENERIMA"]), [46121, null, 4612, 99999, null], "invalid values stay visible as typed, like a phone");
+  assert.strictEqual(report.kodeposIssueRows, 4);
+  assert.strictEqual(report.phoneIssueRows, 1);
+  assert.deepStrictEqual(report.kodepos.invalid.map((x) => [x.resi, x.value, x.issue]), [
+    ["203", "", "empty"], ["204", "4612", "invalid"], ["205", "99999", "invalid"], ["206", "", "empty"],
+  ]);
+  // Identical styling: every kodepos-issue row looks exactly like the phone-issue row, cell by cell.
+  const phone = styleOf(by("202"));
+  const spacers = new Set(JNE_SHEET_STYLE.spacerColumns);
+  assert.ok(phone.filter((c) => c.h !== "ISSUE" && !spacers.has(c.h)).every((c) => c.fill === RED), "phone row red (spacer column never filled)");
+  assert.ok(phone.find((c) => c.h === "NO RESI SICEPAT").font.bold, "resi bold on a red row");
+  for (const r of ["203", "204", "205", "206"]) assert.deepStrictEqual(styleOf(by(r)), phone, `kodepos row ${r} styled like the phone row`);
+  assert.ok(styleOf(by("201")).every((c) => c.fill !== RED), "valid row not red");
+  assert.ok(!by("201").__row.getCell(JNE_HEADERS.indexOf("NO RESI SICEPAT") + 1).font.bold, "valid row: resi not bold");
+});
+test("phone + kodepos on one row: both notes joined with ' | ' (phone first), one red row; follows the language", async () => {
+  const { rows, report } = await run([
+    row({ ...base, Resi: "211", "No HP Penerima": "", "Kecamatan Tujuan": "Antah Berantah" }),
+  ], { locale: "en" });
+  assert.strictEqual(rows[0].ISSUE, "Recipient phone number missing | Recipient kodepos missing");
+  assert.deepStrictEqual([report.phoneIssueRows, report.kodeposIssueRows, report.duplicateResi.highlighted], [1, 1, 1]);
+  const { rows: idRows } = await run([row({ ...base, Resi: "212!", "Kecamatan Tujuan": "Antah Berantah" })]);
+  assert.strictEqual(idRows[0].ISSUE, "Karakter tidak valid: ! (hanya boleh angka) | Kodepos penerima kosong", "after the resi note, like the phone note");
+});
+test("kodepos found (template / reference / address) → no note, not red", async () => {
+  const headers = [...HEADERS, "Kode Pos"];
+  const { rows, report } = await run([
+    row({ ...base, Resi: "221", "Kode Pos": "46121" }, headers),
+    row({ ...base, Resi: "222", "Kode Pos": "" }, headers),
+    row({ ...base, Resi: "223", "Kecamatan Tujuan": "Tamansari", "Alamat Penerima": "Jl. A 46196", "Kode Pos": "" }, headers),
+    row({ ...base, Resi: "224", "Kode Pos": "abc" }, headers), // typed junk, but the kecamatan settles it → reference value, no issue
+  ], { headers });
+  assert.deepStrictEqual(rows.map((r) => r.ISSUE), [null, null, null, null]);
+  assert.deepStrictEqual(byResi(rows, "224")["KODE POS PENERIMA"], 46121);
+  assert.deepStrictEqual([report.kodeposIssueRows, report.kodepos.invalid.length], [0, 0]);
+});
+test("no kodepos reference loaded: a 5-digit template kodepos is not called 'not in the reference'; an empty one still is", () => {
+  const empty = buildKodeposLookup([]);
+  assert.strictEqual(empty.hasReference, false);
+  assert.strictEqual(buildKodeposLookup(REF).hasReference, true);
+  const headers = [...HEADERS, "Kode Pos"];
+  const out = transformTemplate({ headers, rows: [row({ ...base, Resi: "231", "Kode Pos": "46123" }, headers), row({ ...base, Resi: "232", "Kode Pos": "" }, headers)] }, {
+    rechecked: new Map(), lookupKodepos: empty, custIdCod: "1", custIdNonCod: "2",
+  });
+  assert.deepStrictEqual(out.report.kodepos.invalid.map((x) => [x.resi, x.issue]), [["232", "empty"]]);
 });
 
 section("3. DESKRIPSI BARANG blank → PAKET");

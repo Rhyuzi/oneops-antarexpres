@@ -118,6 +118,7 @@ function auditSummary(report) {
     kodepos_filled: report.kodepos.filled,
     kodepos_missing: report.kodepos.missing.length,
     kodepos_ambiguous: report.kodepos.ambiguous.length,
+    kodepos_invalid: report.kodeposIssueRows || 0,
     phones_from_rechecked: report.phone.fromRechecked,
     phones_invalid: report.phone.invalid.length,
     unknown_cod: report.unknownCod.length,
