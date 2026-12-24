@@ -5,21 +5,23 @@
  * months and the current tier list; never raw LPB rows.
  *
  *   .xlsx → sheet "Pivot" (table + Grand Total row), sheet "Breakdown Tier"
- *           (the stored months of the same wilayah + range, per tier), sheet "Diagram" with the
- *           charts the browser rendered from the same aggregates (PNG images,
- *           placed at their own aspect ratio), sheet "Info"
- *   .pdf  → report: meta, summary metrics, the charts (JPEG), the table
- *           (server/volume/pdf.js; at most VOLUME_PDF_MAX_ROWS table rows)
+ *           (the stored months of the same wilayah + range, per tier), sheet
+ *           "Diagram" with the collective charts the browser rendered from the
+ *           same aggregates, sheet "Diagram per Wilayah" (one chart per wilayah,
+ *           two per row) when sent, sheet "Info"; PNG images at their own aspect ratio
+ *   .pdf  → report: meta, summary metrics, the collective charts (JPEG), the
+ *           table (server/volume/pdf.js; at most VOLUME_PDF_MAX_ROWS table rows)
  *   .csv  → the table only (UTF-8 with BOM)
  * Column titles follow the UI language (lang "id" | "en"); tier columns use
- * the tier labels ("1-2 KG", "8+ KG"). When the pivot is grouped by Periode,
- * a "Nama Bulan" column (the month only — "November"; the year is in Periode)
- * follows it. Grouped by Wilayah + Periode: one group row per wilayah, its
- * months below it without repeating the wilayah (same layout as the page).
+ * the tier labels ("1-2 KG", "8+ KG"). Periode is followed by a "Nama Bulan"
+ * column (the month only — "November"; the year is in Periode).
+ * Two or more fields: the group tree of server/volume/tree.js — the same
+ * layout as the page: field 1 a group row (once, with its subtotals), the next
+ * fields nested and indented below it, the last field the rows.
  */
 
 const { buildPdf } = require("./pdf");
-const { wilayahGrouped } = require("./query");
+const { isTree, pivotEntries, leafRows } = require("./tree");
 
 const LABELS = {
   id: {
@@ -36,6 +38,7 @@ const LABELS = {
     title: "Analisis Volume & Tier", allWilayah: "Semua wilayah", page: "AX Core — Analisis Volume & Tier",
     truncated: "Tabel PDF dibatasi {max} baris dari {total}; unduh .xlsx / .csv untuk semua baris.",
     period_name: "Nama Bulan", breakdown: "Breakdown Tier", file: "File", noBreakdown: "Belum ada bulan tersimpan untuk pilihan ini.",
+    chartsWilayah: "Diagram per Wilayah", groupOrder: "Kelompokkan per", continued: "(lanjutan)",
   },
   en: {
     period: "Period", wilayah: "Wilayah", berat: "Weight (kg)", asal_kota: "Origin city", tujuan_kota: "Destination city",
@@ -51,6 +54,7 @@ const LABELS = {
     title: "Volume & Tier Analyzer", allWilayah: "All wilayah", page: "AX Core — Volume & Tier Analyzer",
     truncated: "The PDF table is limited to {max} of {total} rows; download .xlsx / .csv for every row.",
     period_name: "Month", breakdown: "Tier breakdown", file: "File", noBreakdown: "No stored month for this selection yet.",
+    chartsWilayah: "Charts by wilayah", groupOrder: "Grouped by", continued: "(continued)",
   },
 };
 
@@ -68,37 +72,31 @@ function monthName(period, lang) {
 const periodText = (p, lang) => (monthName(p, lang) ? `${p} (${monthName(p, lang)})` : String(p || ""));
 const DECIMAL = new Set(["sum_berat", "avg_berat", "sum_berat_volume", "sum_total_biaya"]);
 
-/** Columns of an export: fields, then metrics (tier metrics titled by their label). */
+/**
+ * Columns of an export: fields, then metrics (tier metrics titled by their label).
+ * Tree (≥ 2 fields): one field column — the last field — titled with the whole
+ * hierarchy ("Wilayah / Periode"); the parent fields are the group rows.
+ */
 function columnsOf(q, lang, tiers = []) {
   const L = labelsOf(lang);
   const tierLabel = new Map((tiers || []).map((t) => [`tier:${t.id}`, t.label]));
-  // "Nama Bulan" right after Periode (derived from the period, not a stored field);
-  // grouped by Wilayah → Periode the wilayah is the group row, not a column.
-  const grouped = wilayahGrouped(q);
-  const fields = q.groupBy.filter((k) => !(grouped && k === "wilayah")).flatMap((k) => (k === "period" ? ["period", "period_name"] : [k]));
-  return [...fields, ...q.metrics].map((key) => ({
+  const tree = isTree(q);
+  const fieldKeys = tree ? [q.groupBy[q.groupBy.length - 1]] : q.groupBy;
+  // "Nama Bulan" right after Periode (derived from the period, not a stored field).
+  const fields = fieldKeys.flatMap((k) => (k === "period" ? ["period", "period_name"] : [k]));
+  return [...fields, ...q.metrics].map((key, i) => ({
     key,
-    title: grouped && key === "period" ? `${L.wilayah} / ${L.period}` : tierLabel.get(key) || L[key] || key,
+    title: tree && i === 0 ? q.groupBy.map((g) => L[g] || g).join(" / ") : tierLabel.get(key) || L[key] || key,
     metric: q.metrics.includes(key),
     kind: DECIMAL.has(key) ? "dec" : "int",
   }));
 }
 
-/**
- * Rows in display order: grouped by Wilayah → Periode, a { group } entry
- * starts every wilayah block, then its rows ({ row }); else only { row }.
- */
-function layoutRows(q, rows, L) {
-  if (!wilayahGrouped(q)) return rows.map((row) => ({ row }));
-  const out = [];
-  let last;
-  for (const row of rows) {
-    const name = row.wilayah === "" || row.wilayah === null || row.wilayah === undefined ? L.empty : String(row.wilayah);
-    if (name !== last) out.push({ group: name });
-    last = name;
-    out.push({ row });
-  }
-  return out;
+/** Text of a group row: the value of its field ("2026-11 (November)" for Periode). */
+function groupText(L, lang, e) {
+  const v = e.value === null || e.value === undefined ? "" : String(e.value);
+  const text = e.dim === "period" && v ? periodText(v, lang) : fieldText(L, e.dim, v);
+  return e.continued ? `${text} ${L.continued}` : text;
 }
 
 /** Text of a field cell (the derived month name included). */
@@ -122,8 +120,8 @@ function toCsv(q, rows, lang, tiers = []) {
     return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   const lines = [cols.map((c) => esc(c.title)).join(",")];
-  for (const e of layoutRows(q, rows, L)) {
-    if (e.group !== undefined) lines.push([esc(e.group), ...cols.slice(1).map(() => "")].join(","));
+  for (const e of pivotEntries(q, rows)) {
+    if (e.type === "group") lines.push(cols.map((c, i) => esc(i === 0 ? groupText(L, lang, e) : c.metric && e.values ? e.values[c.key] : "")).join(","));
     else lines.push(cols.map((c) => esc(c.metric ? e.row[c.key] : cellText(L, lang, c.key, e.row))).join(","));
   }
   return `\ufeff${lines.join("\r\n")}\r\n`;
@@ -140,13 +138,18 @@ const metaLines = (q, L, ctx, tiers, lang) => [
   [L.by, ctx.user || ""],
   [L.wilayah, ctx.wilayahName || L.allWilayah],
   [L.months, q.periodFrom === q.periodTo ? periodText(q.periodFrom, lang) : `${periodText(q.periodFrom, lang)} – ${periodText(q.periodTo, lang)}`],
+  ...(q.groupBy.length ? [[L.groupOrder, q.groupBy.map((g, i) => `${i + 1}. ${L[g] || g}`).join(" → ")]] : []),
   [L.filters, filterText(q, L)],
   [L.tiers, (tiers || []).map((t) => t.label).join(", ")],
 ];
 
+/** Group-row fills by level (top group darkest). */
+const GROUP_FILL = ["FFDCE6F5", "FFE8EEF8", "FFF2F5FB"];
+
 /**
- * .xlsx Buffer: Pivot + Diagram (chart PNGs at their aspect ratio) + Info.
- * charts: [{ title, png: Buffer }]
+ * .xlsx Buffer: Pivot + Breakdown Tier + Diagram (collective) + Diagram per
+ * Wilayah (chart PNGs at their aspect ratio) + Info.
+ * charts: [{ title, png: Buffer, section?: "collective" | "wilayah" }]
  */
 async function buildXlsx(q, rows, totals, { lang, user, wilayahName, tiers = [], charts = [], generatedAt, breakdown = null } = {}) {
   const ExcelJS = require("exceljs");
@@ -162,20 +165,27 @@ async function buildXlsx(q, rows, totals, { lang, user, wilayahName, tiers = [],
     style: c.metric ? { numFmt: c.kind === "int" ? "#,##0" : "#,##0.00" } : {},
   }));
   ws.getRow(1).font = { bold: true };
-  const grouped = wilayahGrouped(q);
-  for (const e of layoutRows(q, rows, L)) {
-    if (e.group !== undefined) {
-      // Group row: the wilayah alone, merged across the table.
-      const gr = ws.addRow({ [cols[0].key]: e.group });
-      if (cols.length > 1) ws.mergeCells(gr.number, 1, gr.number, cols.length);
+  if (isTree(q)) ws.properties.outlineProperties = { summaryBelow: false, summaryRight: false };
+  for (const e of pivotEntries(q, rows)) {
+    if (e.type === "group") {
+      // Group row: its value once (indented by level) + the subtotals of its block.
+      const values = { [cols[0].key]: groupText(L, lang, e) };
+      for (const c of cols) if (c.metric && e.values) values[c.key] = e.values[c.key];
+      const gr = ws.addRow(values);
       gr.font = { bold: true };
-      gr.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EEF8" } };
+      gr.outlineLevel = e.level;
+      gr.getCell(1).alignment = { indent: e.level };
+      const fill = { type: "pattern", pattern: "solid", fgColor: { argb: GROUP_FILL[Math.min(e.level, GROUP_FILL.length - 1)] } };
+      for (let i = 1; i <= cols.length; i++) gr.getCell(i).fill = fill;
       continue;
     }
     const values = {};
     for (const c of cols) values[c.key] = c.metric ? e.row[c.key] : cellText(L, lang, c.key, e.row);
     const row = ws.addRow(values);
-    if (grouped) row.getCell(1).alignment = { indent: 1 };
+    if (e.level) {
+      row.outlineLevel = e.level;
+      row.getCell(1).alignment = { indent: e.level };
+    }
   }
   if (q.groupBy.length && totals) {
     const values = {};
@@ -187,28 +197,45 @@ async function buildXlsx(q, rows, totals, { lang, user, wilayahName, tiers = [],
   if (breakdown) addBreakdownSheet(wb, breakdown, { L, lang, tiers, allWilayah: !q.wilayahId });
 
   const valid = (charts || []).map((c) => ({ ...c, size: pngSize(c.png) })).filter((c) => c.size);
-  if (valid.length) {
-    const cs = wb.addWorksheet(L.charts);
-    cs.getColumn(1).width = 2;
-    let row = 1;
-    const TARGET_W = 900; // px
-    for (const c of valid) {
-      cs.getCell(row, 2).value = c.title;
-      cs.getCell(row, 2).font = { bold: true, size: 12 };
-      row += 1;
-      const w = Math.min(TARGET_W, c.size.width);
-      const h = Math.round((w * c.size.height) / c.size.width);
-      const id = wb.addImage({ buffer: c.png, extension: "png" });
-      cs.addImage(id, { tl: { col: 1, row: row - 1 + 0.2 }, ext: { width: w, height: h }, editAs: "oneCell" });
-      row += Math.ceil(h / 20) + 2; // default row ≈ 20 px
-    }
-  }
+  const collective = valid.filter((c) => c.section !== "wilayah");
+  const perWilayah = valid.filter((c) => c.section === "wilayah");
+  if (collective.length) addChartSheet(wb, L.charts, collective, { perRow: 1, maxW: 900 });
+  if (perWilayah.length) addChartSheet(wb, L.chartsWilayah, perWilayah, { perRow: 2, maxW: 560 });
 
   const info = wb.addWorksheet(L.info);
   info.columns = [{ width: 18 }, { width: 80 }];
   for (const line of metaLines(q, L, { user, wilayahName, generatedAt }, tiers, lang)) info.addRow(line);
   info.addRow(["", L.note]);
   return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/**
+ * A sheet of chart images: perRow per row (title above each), every image at
+ * its own aspect ratio, at most maxW px wide; rows / columns sized so nothing
+ * overlaps or is cut (row ≈ 20 px, column = COL_PX).
+ */
+const COL_PX = 64;
+function addChartSheet(wb, name, charts, { perRow, maxW }) {
+  const cs = wb.addWorksheet(name);
+  cs.getColumn(1).width = 2;
+  const span = Math.ceil((maxW + 24) / COL_PX); // columns one chart (+ gap) takes
+  for (let c = 2; c <= 1 + span * perRow; c++) cs.getColumn(c).width = COL_PX / 7; // ≈ COL_PX px
+  let row = 1;
+  for (let i = 0; i < charts.length; i += perRow) {
+    const line = charts.slice(i, i + perRow).map((c) => {
+      const w = Math.min(maxW, c.size.width);
+      return { ...c, w, h: Math.round((w * c.size.height) / c.size.width) };
+    });
+    line.forEach((c, j) => {
+      const col = 1 + j * span; // 0-based column of the image
+      cs.getCell(row, col + 1).value = c.title;
+      cs.getCell(row, col + 1).font = { bold: true, size: 12 };
+      const id = wb.addImage({ buffer: c.png, extension: "png" });
+      cs.addImage(id, { tl: { col, row: row + 0.2 }, ext: { width: c.w, height: c.h }, editAs: "oneCell" });
+    });
+    row += 1 + Math.ceil(Math.max(...line.map((c) => c.h)) / 20) + 2; // default row ≈ 20 px
+  }
+  return cs;
 }
 
 /**
@@ -264,11 +291,14 @@ function buildPdfReport(q, rows, totals, { lang, user, wilayahName, tiers = [], 
     title: `${L.title}${wilayahName ? ` — ${wilayahName}` : ""}`,
     meta: metaLines(q, L, { user, wilayahName, generatedAt }, tiers, lang).map(([k, v]) => `${k}: ${v}`),
     summary: metricCols.slice(0, 12).map((c) => [c.title, formatNum(totals ? totals[c.key] : null, c.kind, lang)]),
-    charts: (charts || []).filter((c) => c.jpeg).map((c) => ({ title: c.title, jpeg: c.jpeg })),
+    // The collective charts only (the per-wilayah charts are in the .xlsx).
+    charts: (charts || []).filter((c) => c.jpeg && c.section !== "wilayah").map((c) => ({ title: c.title, jpeg: c.jpeg })),
     table: {
       columns: cols.map((c) => ({ title: c.title, numeric: c.metric })),
-      rows: layoutRows(q, shown, L).map((e) =>
-        e.group !== undefined ? { group: e.group } : cols.map((c) => (c.metric ? formatNum(e.row[c.key], c.kind, lang) : String(cellText(L, lang, c.key, e.row))))
+      rows: pivotEntries(q, shown).map((e) =>
+        e.type === "group"
+          ? { group: groupText(L, lang, e), level: e.level, cells: cols.map((c, i) => (i === 0 ? groupText(L, lang, e) : c.metric && e.values ? formatNum(e.values[c.key], c.kind, lang) : "")) }
+          : { cells: cols.map((c) => (c.metric ? formatNum(e.row[c.key], c.kind, lang) : String(cellText(L, lang, c.key, e.row)))), indent: e.level }
       ),
       totals: q.groupBy.length && totals ? cols.map((c, i) => (c.metric ? formatNum(totals[c.key], c.kind, lang) : i === 0 ? L.totalRow : "")) : null,
     },
@@ -277,4 +307,4 @@ function buildPdfReport(q, rows, totals, { lang, user, wilayahName, tiers = [], 
   });
 }
 
-module.exports = { LABELS, MONTHS, monthName, columnsOf, layoutRows, toCsv, buildXlsx, buildPdfReport, pngSize };
+module.exports = { LABELS, MONTHS, monthName, columnsOf, groupText, toCsv, buildXlsx, buildPdfReport, pngSize, leafRows };

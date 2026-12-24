@@ -15,6 +15,7 @@
 const { pool, query } = require("../db");
 const { DIMENSION_KEYS, MEASURES } = require("./rules");
 const { VolumeError, buildSummarySql, buildValuesSql, numericRow, metricCatalog, tierBucketKeys } = require("./query");
+const { leafRows, pivotEntries } = require("./tree");
 
 const INSERT_BATCH = 500;
 
@@ -146,7 +147,12 @@ async function listSnapshots({ wilayahId = null, periodFrom = null, periodTo = n
   return { snapshots, total: Number(total), page, pageSize };
 }
 
-/** One page of the pivot + totals + number of groups. */
+/**
+ * One page of the pivot + totals + number of lines. rows = the normal rows of
+ * the page; entries = the page laid out by the group tree (server/volume/tree.js,
+ * group rows with subtotals included); total counts the group rows too (they
+ * take a line of the page).
+ */
 async function summary(q, tiers) {
   const sql = buildSummarySql(q, tiers);
   const [rows, countRows, totalRows] = await Promise.all([
@@ -155,22 +161,27 @@ async function summary(q, tiers) {
     query(sql.totals.sql, sql.totals.params),
   ]);
   const totals = numericRow(totalRows[0] || {}, { groupBy: [], metrics: q.metrics }, sql.alias);
+  const all = q.groupBy.length ? rows.map((r) => numericRow(r, q, sql.alias, sql.tree)) : [totals];
   return {
-    rows: q.groupBy.length ? rows.map((r) => numericRow(r, q, sql.alias)) : [totals],
+    rows: leafRows(q, all),
+    entries: pivotEntries(q, all),
     total: Number((countRows[0] || {}).n) || 0,
     totals,
   };
 }
 
-/** Every group (export / chart) — refused above maxRows: narrow the selection. */
-async function allRows(q, tiers, maxRows) {
-  const sql = buildSummarySql(q, tiers, { limit: false, maxRows });
+/**
+ * Every group (export / chart) — refused above maxRows: narrow the selection.
+ * Two or more fields: the rollup subtotal rows are included (`_level`), unless flat.
+ */
+async function allRows(q, tiers, maxRows, { flat = false } = {}) {
+  const sql = buildSummarySql(q, tiers, { limit: false, maxRows, flat });
   const rows = await query(sql.rows.sql, sql.rows.params);
   if (rows.length > maxRows) {
     throw new VolumeError(`More than ${maxRows} rows. Choose fewer fields or months.`, "VOLUME_EXPORT_TOO_MANY", 400, { max: maxRows });
   }
   const totals = numericRow((await query(sql.totals.sql, sql.totals.params))[0] || {}, { groupBy: [], metrics: q.metrics }, sql.alias);
-  return { rows: q.groupBy.length ? rows.map((r) => numericRow(r, q, sql.alias)) : [totals], totals };
+  return { rows: q.groupBy.length ? rows.map((r) => numericRow(r, q, sql.alias, sql.tree)) : [totals], totals };
 }
 
 async function dimensionValues(q, dim, search) {

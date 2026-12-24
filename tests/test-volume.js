@@ -517,7 +517,9 @@ async function main() {
     assert.deepStrictEqual(s.alias, { period: "g0", tujuan_kota: "g1", t_invalid: "m0", grand_total: "m1" });
     assert.ok(/FROM volume_aggregates a JOIN volume_snapshots s/.test(s.rows.sql));
     assert.ok(!/no_resi|pengirim|penerima/i.test(s.rows.sql));
-    assert.ok(s.count.sql.startsWith("SELECT COUNT(*) AS n FROM (SELECT 1"));
+    assert.ok(s.tree && s.count.sql.startsWith("SELECT COUNT(*) AS n FROM (SELECT s.period AS g0") && /WITH ROLLUP\) r WHERE r\.g0 IS NOT NULL$/.test(s.count.sql), "two fields: rollup lines counted");
+    const one = Q.buildSummarySql(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "tujuan_kota" }, { mode: "all" }, DEF), DEF);
+    assert.ok(!one.tree && one.count.sql.startsWith("SELECT COUNT(*) AS n FROM (SELECT 1"));
   });
   await test("export SQL: every group up to max + 1 (the 'too many' signal), no OFFSET; Berat grouping; numericRow", () => {
     const q = Q.normalizeQuery({ periodFrom: "2026-11", groupBy: "berat" }, { mode: "all" }, DEF);
@@ -580,44 +582,154 @@ async function main() {
     await plain.xlsx.load(await X.buildXlsx(q, expRows, null, { lang: "id", tiers: DEF }));
     assert.deepStrictEqual(plain.worksheets.map((w) => w.name), ["Pivot", "Info"], "no Charts sheet without charts");
   });
-  await test("Wilayah + Periode → hierarchy Wilayah (group 1) → Periode (group 2): query order, SQL keeps wilayah blocks; xlsx / csv / pdf group rows", async () => {
+  await test("group tree SQL: ≥ 2 fields → GROUP BY … WITH ROLLUP in a subquery, subtotal row before its block, sort inside the innermost group", () => {
     const q = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "period,tujuan_kota,wilayah", metrics: "grand_total" }, { mode: "all" }, DEF);
     assert.deepStrictEqual(q.groupBy, ["wilayah", "period", "tujuan_kota"], "wilayah first, then period, then the rest");
-    assert.ok(Q.wilayahGrouped(q));
-    assert.deepStrictEqual(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "tujuan_kota,period" }, { mode: "all" }, DEF).groupBy, ["tujuan_kota", "period"], "other selections keep their order");
-    assert.deepStrictEqual(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "tujuan_kota,wilayah" }, { mode: "all" }, DEF).groupBy, ["tujuan_kota", "wilayah"]);
-    const sorted = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "period,wilayah", metrics: "grand_total", sort: "grand_total", dir: "desc" }, { mode: "all" }, DEF);
-    assert.ok(/ORDER BY g0 ASC, m\d DESC, g1 ASC/.test(Q.buildSummarySql(sorted, DEF).rows.sql), Q.buildSummarySql(sorted, DEF).rows.sql);
-    const byWilayah = Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "period,wilayah", sort: "wilayah", dir: "desc" }, { mode: "all" }, DEF);
-    assert.ok(/ORDER BY g0 DESC, g1 ASC/.test(Q.buildSummarySql(byWilayah, DEF).rows.sql));
+    assert.ok(Q.treeGrouped(q) && !Q.treeGrouped(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "zona" }, { mode: "all" }, DEF)));
+    assert.deepStrictEqual(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "tujuan_kota,wilayah" }, { mode: "all" }, DEF).groupBy, ["tujuan_kota", "wilayah"], "other selections keep the chip order");
+    const s = Q.buildSummarySql(q, DEF);
+    assert.ok(s.tree);
+    assert.ok(/^SELECT r\.\* FROM \(SELECT .* GROUP BY w\.name, s\.period, a\.tujuan_kota WITH ROLLUP\) r WHERE r\.g0 IS NOT NULL ORDER BY /.test(s.rows.sql), s.rows.sql);
+    assert.ok(/ORDER BY r\.g0 ASC, \(r\.g1 IS NULL\) DESC, r\.g1 ASC, \(r\.g2 IS NULL\) DESC, r\.g2 ASC LIMIT \? OFFSET \?$/.test(s.rows.sql), s.rows.sql);
+    assert.ok(/^SELECT COUNT\(\*\) AS n FROM \(SELECT .* WITH ROLLUP\) r WHERE r\.g0 IS NOT NULL$/.test(s.count.sql));
+    const sorted = Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "wilayah,tujuan_kecamatan", metrics: "grand_total", sort: "grand_total", dir: "desc" }, { mode: "all" }, DEF);
+    assert.ok(/ORDER BY r\.g0 ASC, \(r\.g1 IS NULL\) DESC, r\.m\d DESC, r\.g1 ASC/.test(Q.buildSummarySql(sorted, DEF).rows.sql), "metric sort inside each wilayah");
+    const byW = Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "period,wilayah", sort: "wilayah", dir: "desc" }, { mode: "all" }, DEF);
+    assert.ok(/ORDER BY r\.g0 DESC, \(r\.g1 IS NULL\) DESC, r\.g1 ASC/.test(Q.buildSummarySql(byW, DEF).rows.sql));
+    const berat = Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "zona,berat" }, { mode: "all" }, DEF);
+    const bs = Q.buildSummarySql(berat, DEF);
+    assert.ok(bs.rows.sql.includes("IFNULL(a.berat, -1) AS g1"), "invalid Berat is -1, so NULL only means a subtotal");
+    assert.deepStrictEqual(Q.numericRow({ g0: "C", g1: "-1.00", m0: "2" }, berat, bs.alias, true), { zona: "C", berat: "", _level: 2, ...Q.numericRow({ m0: "2" }, { groupBy: [], metrics: berat.metrics }, bs.alias) });
+    assert.strictEqual(Q.numericRow({ g0: "C", g1: null }, berat, bs.alias, true)._level, 1, "subtotal of zona C");
+    const flat = Q.buildSummarySql(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "wilayah,period" }, { mode: "all" }, DEF), DEF, { limit: false, maxRows: 10, flat: true });
+    assert.ok(!flat.tree && !/ROLLUP/.test(flat.rows.sql), "flat (chart data): no rollup");
+  });
+  const TREE = require("../server/volume/tree");
+  await test("group tree builder: Wilayah → Periode — wilayah once with subtotals, months indented; the same in csv / xlsx / pdf", async () => {
     const g = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "period,wilayah", metrics: "tier:1-4,grand_total" }, { mode: "all" }, DEF);
     const rows = [
-      { wilayah: "Cianjur", period: "2026-06", "tier:1-4": 2, grand_total: 3 },
-      { wilayah: "Cianjur", period: "2026-07", "tier:1-4": 1, grand_total: 1 },
-      { wilayah: "Garut", period: "2026-06", "tier:1-4": 5, grand_total: 5 },
+      { wilayah: "Cianjur", period: "", "tier:1-4": 3, grand_total: 4, _level: 1 },
+      { wilayah: "Cianjur", period: "2026-06", "tier:1-4": 2, grand_total: 3, _level: 2 },
+      { wilayah: "Cianjur", period: "2026-07", "tier:1-4": 1, grand_total: 1, _level: 2 },
+      { wilayah: "Garut", period: "", "tier:1-4": 5, grand_total: 5, _level: 1 },
+      { wilayah: "Garut", period: "2026-06", "tier:1-4": 5, grand_total: 5, _level: 2 },
     ];
+    const e = TREE.pivotEntries(g, rows);
+    assert.deepStrictEqual(e.map((x) => [x.type, x.level, x.type === "group" ? x.value : x.row.period]), [["group", 0, "Cianjur"], ["row", 1, "2026-06"], ["row", 1, "2026-07"], ["group", 0, "Garut"], ["row", 1, "2026-06"]]);
+    assert.deepStrictEqual(e[0].values, { "tier:1-4": 3, grand_total: 4 }, "subtotals on the group row");
+    assert.ok(!("_level" in e[1].row));
+    assert.deepStrictEqual(TREE.leafRows(g, rows).length, 3);
     assert.deepStrictEqual(X.columnsOf(g, "id", DEF).map((c) => c.title), ["Wilayah / Periode", "Nama Bulan", "1-4 KG", "Jumlah Resi"], "no repeated Wilayah column");
     const csv = X.toCsv(g, rows, "id", DEF).replace(/^\ufeff/, "").trim().split("\r\n");
-    assert.deepStrictEqual(csv, ["Wilayah / Periode,Nama Bulan,1-4 KG,Jumlah Resi", "Cianjur,,,", "2026-06,Juni,2,3", "2026-07,Juli,1,1", "Garut,,,", "2026-06,Juni,5,5"]);
+    assert.deepStrictEqual(csv, ["Wilayah / Periode,Nama Bulan,1-4 KG,Jumlah Resi", "Cianjur,,3,4", "2026-06,Juni,2,3", "2026-07,Juli,1,1", "Garut,,5,5", "2026-06,Juni,5,5"]);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await X.buildXlsx(g, rows, { "tier:1-4": 8, grand_total: 9 }, { lang: "id", tiers: DEF }));
     const ws = wb.getWorksheet("Pivot");
     assert.deepStrictEqual([2, 3, 4, 5, 6].map((r) => ws.getRow(r).getCell(1).value), ["Cianjur", "2026-06", "2026-07", "Garut", "2026-06"]);
-    assert.ok(ws.getRow(2).font.bold && ws.getCell("A2").isMerged && ws.getCell("D2").isMerged, "group row merged, bold");
+    assert.deepStrictEqual([1, 2, 3, 4].map((c) => ws.getRow(2).getCell(c).value), ["Cianjur", null, 3, 4], "group row: wilayah + subtotals");
+    assert.ok(ws.getRow(2).font.bold && ws.getRow(2).getCell(4).fill.fgColor.argb === "FFDCE6F5", "bold, shaded across");
     assert.strictEqual(ws.getRow(3).getCell(1).alignment.indent, 1, "months indented under the wilayah");
+    assert.deepStrictEqual([ws.getRow(2).outlineLevel, ws.getRow(3).outlineLevel], [0, 1], "Excel outline: months collapse under their wilayah");
     assert.deepStrictEqual(ws.getRow(3).values.slice(1), ["2026-06", "Juni", 2, 3]);
     assert.deepStrictEqual(ws.getRow(7).values.slice(1), ["Grand Total", "", 8, 9]);
+    const info = JSON.stringify(wb.getWorksheet("Info").getSheetValues());
+    assert.ok(info.includes("1. Wilayah → 2. Periode"), info);
     const pdf = pdfText(X.buildPdfReport(g, rows, { "tier:1-4": 8, grand_total: 9 }, { lang: "id", tiers: DEF })).join("\n");
     assert.ok(pdf.includes("(Cianjur)") && pdf.includes("(Garut)") && pdf.includes("(Juni)"), "pdf group rows");
     assert.ok(pdf.indexOf("(Cianjur)") < pdf.indexOf("(Juli)") && pdf.indexOf("(Juli)") < pdf.indexOf("(Garut)"), "months under their wilayah");
   });
+  await test("group tree builder: Wilayah → Tujuan Kecamatan, 3 levels (Wilayah → Periode → Gerai), a page starting mid-block repeats its parents", async () => {
+    const q = Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "wilayah,tujuan_kecamatan", metrics: "grand_total,avg_berat" }, { mode: "all" }, DEF);
+    const rows = [
+      { wilayah: "Cianjur", tujuan_kecamatan: "", grand_total: 7, avg_berat: 1.5, _level: 1 },
+      { wilayah: "Cianjur", tujuan_kecamatan: "Cugenang", grand_total: 5, avg_berat: 1.2, _level: 2 },
+      { wilayah: "Cianjur", tujuan_kecamatan: "", grand_total: 2, avg_berat: 2.25, _level: 2 },
+    ];
+    assert.deepStrictEqual(X.columnsOf(q, "en", DEF).map((c) => c.title), ["Wilayah / Destination district", "Resi count", "Average weight (kg)"]);
+    const csv = X.toCsv(q, rows, "id", DEF).replace(/^\ufeff/, "").trim().split("\r\n");
+    assert.deepStrictEqual(csv, ["Wilayah / Tujuan Kecamatan,Jumlah Resi,Rata-rata Berat (kg)", "Cianjur,7,1.5", "Cugenang,5,1.2", "(kosong),2,2.25"], "average subtotal from SQL, empty value label");
+    const q3 = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "wilayah,period,gerai_manifest", metrics: "grand_total" }, { mode: "all" }, DEF);
+    // Page 2 starts inside Cianjur / 2026-07 (their group rows were on page 1).
+    const page = [
+      { wilayah: "Cianjur", period: "2026-07", gerai_manifest: "G2", grand_total: 1, _level: 3 },
+      { wilayah: "Garut", period: "", gerai_manifest: "", grand_total: 4, _level: 1 },
+      { wilayah: "Garut", period: "2026-06", gerai_manifest: "", grand_total: 4, _level: 2 },
+      { wilayah: "Garut", period: "2026-06", gerai_manifest: "G9", grand_total: 4, _level: 3 },
+    ];
+    const e = TREE.pivotEntries(q3, page);
+    assert.deepStrictEqual(e.map((x) => [x.type, x.level, x.type === "group" ? `${x.value}${x.continued ? "…" : ""}` : x.row.gerai_manifest]), [
+      ["group", 0, "Cianjur…"], ["group", 1, "2026-07…"], ["row", 2, "G2"], ["group", 0, "Garut"], ["group", 1, "2026-06"], ["row", 2, "G9"],
+    ]);
+    assert.strictEqual(e[0].values, null, "a repeated parent has no subtotals (they are on its own page)");
+    assert.deepStrictEqual(X.columnsOf(q3, "id", DEF).map((c) => c.title), ["Wilayah / Periode / Gerai Manifest", "Jumlah Resi"]);
+    const lines = X.toCsv(q3, page, "id", DEF).replace(/^\ufeff/, "").trim().split("\r\n");
+    assert.deepStrictEqual(lines.slice(1), ["Cianjur (lanjutan),", "2026-07 (Juli) (lanjutan),", "G2,1", "Garut,4", "2026-06 (Juni),4", "G9,4"]);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await X.buildXlsx(q3, page.slice(1), null, { lang: "id", tiers: DEF }));
+    const ws = wb.getWorksheet("Pivot");
+    assert.deepStrictEqual([2, 3, 4].map((r) => [ws.getRow(r).getCell(1).value, ws.getRow(r).outlineLevel, (ws.getRow(r).getCell(1).alignment && ws.getRow(r).getCell(1).alignment.indent) || 0]), [["Garut", 0, 0], ["2026-06 (Juni)", 1, 1], ["G9", 2, 2]]);
+    const flatQ = Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "zona", metrics: "grand_total" }, { mode: "all" }, DEF);
+    assert.deepStrictEqual(TREE.pivotEntries(flatQ, [{ zona: "C", grand_total: 1 }]), [{ type: "row", level: 0, row: { zona: "C", grand_total: 1 } }], "one field: flat rows");
+  });
+  const CH = require("../server/volume/chart");
+  await test("chart data rules: per-wilayah charts for every wilayah + Periode; chart metrics follow the chosen measures; months summed (average recomputed)", () => {
+    const all = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "wilayah,period", metrics: "tiers,grand_total,avg_berat,sum_total_biaya" }, { mode: "all" }, DEF);
+    assert.ok(CH.perWilayahCharts(all));
+    assert.ok(CH.perWilayahCharts({ ...all, groupBy: ["period"] }), "Periode alone, every wilayah");
+    assert.ok(!CH.perWilayahCharts({ ...all, wilayahId: 3 }), "one wilayah: collective only");
+    assert.ok(!CH.perWilayahCharts({ ...all, groupBy: ["wilayah", "zona"] }), "no Periode: no monthly chart per wilayah");
+    const metrics = CH.chartMetricsOf(all, DEF);
+    assert.deepStrictEqual(metrics, ["tier:1-4", "tier:5", "tier:6-10", "tier:11-20", "tier:21+", "t_invalid", "t_unmatched", "grand_total", "avg_berat", "sum_total_biaya"]);
+    assert.deepStrictEqual(CH.readMetricsOf(metrics).slice(-1), ["sum_berat"], "Total berat read to recompute the average");
+    const rows = [
+      { wilayah: "Cianjur", period: "2026-06", grand_total: 4, t_invalid: 1, sum_berat: 6, avg_berat: 2, sum_total_biaya: 10.5 },
+      { wilayah: "Garut", period: "2026-06", grand_total: 2, t_invalid: 0, sum_berat: 3, avg_berat: 1.5, sum_total_biaya: 0.25 },
+      { wilayah: "Garut", period: "2026-07", grand_total: 1, t_invalid: 1, sum_berat: 0, avg_berat: null, sum_total_biaya: 1 },
+    ];
+    assert.deepStrictEqual(CH.sumByPeriod(rows, ["grand_total", "t_invalid", "avg_berat", "sum_total_biaya"]), [
+      { period: "2026-06", grand_total: 6, t_invalid: 1, avg_berat: 1.8, sum_total_biaya: 10.75 },
+      { period: "2026-07", grand_total: 1, t_invalid: 1, avg_berat: null, sum_total_biaya: 1 },
+    ], "average = Σ berat / resi with a valid weight (9 / 5), not the mean of averages");
+    assert.deepStrictEqual(CH.otherOf([{ grand_total: 3, avg_berat: 2 }], { grand_total: 5, avg_berat: 1.7 }, ["grand_total", "avg_berat"]), { grand_total: 2, avg_berat: null });
+    assert.strictEqual(CH.otherOf([{ grand_total: 5 }], { grand_total: 5 }, ["grand_total"]), null);
+  });
+  await test("XLSX charts: sheet \"Diagram\" (collective, one per row) + \"Diagram per Wilayah\" (two per row) — titles above, no overlap", async () => {
+    const q = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "wilayah,period", metrics: "tiers,grand_total" }, { mode: "all" }, DEF);
+    const charts = [
+      { title: "Resi per tier per bulan", png: pngOf(1920, 800), section: "collective" },
+      { title: "Jumlah Resi per bulan", png: pngOf(1920, 700), section: "collective" },
+      ...["Cianjur", "Garut", "Subang"].map((w) => ({ title: `${w} — Tier berat (KG) per bulan`, png: pngOf(840, 480), section: "wilayah" })),
+    ];
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await X.buildXlsx(q, [], null, { lang: "id", tiers: DEF, charts }));
+    assert.deepStrictEqual(wb.worksheets.map((w) => w.name), ["Pivot", "Diagram", "Diagram per Wilayah", "Info"]);
+    const col = wb.getWorksheet("Diagram");
+    assert.strictEqual(col.getImages().length, 2);
+    const ci = col.getImages().map((im) => im.range.tl);
+    assert.ok(ci[1].nativeRow > ci[0].nativeRow + 375 / 20, "the 2nd collective chart (900 × 375 px) starts below the 1st");
+    const per = wb.getWorksheet("Diagram per Wilayah");
+    const imgs = per.getImages();
+    assert.strictEqual(imgs.length, 3);
+    const tl = imgs.map((im) => [im.range.tl.nativeCol, im.range.tl.nativeRow]);
+    assert.strictEqual(tl[0][1], tl[1][1], "two per row");
+    assert.ok(tl[1][0] >= tl[0][0] + Math.ceil(560 / 64), "side by side without overlap");
+    assert.ok(tl[2][1] > tl[0][1] + Math.ceil(320 / 20) && tl[2][0] === tl[0][0], "3rd wilayah on the next row, below the first two");
+    const exts = imgs.map((im) => im.range.ext).filter(Boolean);
+    if (exts.length === 3) assert.deepStrictEqual([Math.round(exts[0].width), Math.round(exts[0].height)], [560, 320], "scaled to 560 px, same aspect ratio");
+    assert.strictEqual(per.getCell(tl[0][1], tl[0][0] + 1).value, "Cianjur — Tier berat (KG) per bulan", "title above its chart");
+    const pdf = X.buildPdfReport(q, [], null, { lang: "id", tiers: DEF, charts: charts.map((c) => ({ ...c, png: undefined, jpeg: jpegOf(800, 400) })) }).toString("latin1");
+    assert.strictEqual((pdf.match(/\/Subtype \/Image/g) || []).length, 2, "the PDF carries the collective charts only");
+  });
   await test("month names (Nama Bulan): next to Periode in xlsx / csv / pdf, ID + EN; sheet \"Breakdown Tier\" with the stored months", async () => {
     assert.deepStrictEqual([X.monthName("2026-11", "id"), X.monthName("2026-05", "en"), X.monthName("2026-13", "id"), X.monthName("", "en")], ["November", "May", "", ""]);
-    const q = Q.normalizeQuery({ periodFrom: "2026-10", periodTo: "2026-11", groupBy: "period,tujuan_kota", metrics: "tier:1-4,grand_total" }, { mode: "all" }, DEF);
-    assert.deepStrictEqual(X.columnsOf(q, "id", DEF).map((c) => c.title), ["Periode", "Nama Bulan", "Tujuan Kota", "1-4 KG", "Jumlah Resi"]);
-    const rows = [{ period: "2026-10", tujuan_kota: "Kota Banjar", "tier:1-4": 2, grand_total: 3 }, { period: "2026-11", tujuan_kota: "Kota Banjar", "tier:1-4": 4, grand_total: 4 }];
+    const q = Q.normalizeQuery({ periodFrom: "2026-10", periodTo: "2026-11", groupBy: "period", metrics: "tier:1-4,grand_total" }, { mode: "all" }, DEF);
+    assert.deepStrictEqual(X.columnsOf(q, "id", DEF).map((c) => c.title), ["Periode", "Nama Bulan", "1-4 KG", "Jumlah Resi"]);
+    const rows = [{ period: "2026-10", "tier:1-4": 2, grand_total: 3 }, { period: "2026-11", "tier:1-4": 4, grand_total: 4 }];
     const csv = X.toCsv(q, rows, "en", DEF).replace(/^\ufeff/, "").trim().split("\r\n");
-    assert.deepStrictEqual(csv, ["Period,Month,Destination city,1-4 KG,Resi count", "2026-10,October,Kota Banjar,2,3", "2026-11,November,Kota Banjar,4,4"]);
+    assert.deepStrictEqual(csv, ["Period,Month,1-4 KG,Resi count", "2026-10,October,2,3", "2026-11,November,4,4"]);
+    const pq = Q.normalizeQuery({ periodFrom: "2026-10", groupBy: "tujuan_kota,period", metrics: "grand_total" }, { mode: "all" }, DEF);
+    assert.deepStrictEqual(X.columnsOf(pq, "id", DEF).map((c) => c.title), ["Tujuan Kota / Periode", "Nama Bulan", "Jumlah Resi"], "Nama Bulan next to Periode as the last field");
+    assert.strictEqual(X.groupText(X.LABELS.id, "id", { dim: "period", value: "2026-11" }), "2026-11 (November)", "Periode as a group row: month only next to it");
     const breakdown = [
       { period: "2026-11", wilayah: "Tasikmalaya", fileName: "LPB NOV.csv", total: 5, tiers: { "tier:1-4": 3, "tier:5": 1, t_invalid: 1 } },
       { period: "2026-10", wilayah: "Tasikmalaya", fileName: "LPB OKT.csv", total: 2, tiers: { "tier:1-4": 2 } },
@@ -788,6 +900,30 @@ async function main() {
     assert.strictEqual(V.tierSum({ "tier:1-4": 1, "tier:5": 2, t_invalid: 6, t_unmatched: 1 }), 10);
   });
 
+  await test("chart plan: preset / fields / metrics → collective charts (+ one per wilayah for every wilayah + Periode); export list", () => {
+    const presets = Object.fromEntries(R.BUILTIN_PRESETS.map((p) => [p.key, { groupBy: p.groupBy, metrics: V.expandMetrics(p.metrics, T(["1-4", "5+"])) }]));
+    const plan = (key, wilayahId = null, extra = []) => V.chartPlan({ wilayahId, groupBy: [...presets[key].groupBy, ...extra], metrics: presets[key].metrics });
+    const monthly = plan("tier_monthly");
+    assert.deepStrictEqual([monthly.metrics, monthly.kinds.tiers, monthly.kinds.grand_total, monthly.perWilayah], [["tiers", "grand_total"], ["line", "bar", "pie"], ["line", "bar"], true], "Tier per bulan, every wilayah");
+    assert.strictEqual(plan("tier_monthly", 3).perWilayah, false, "one wilayah: collective only");
+    assert.deepStrictEqual([plan("volume_by_gerai").metrics, plan("volume_by_gerai").perWilayah], [["grand_total", "sum_berat", "sum_berat_volume"], false], "Volume per gerai: one chart per measure, no tier charts");
+    assert.deepStrictEqual([plan("weight_distribution").metrics, plan("sla_by_zona").metrics, plan("tier_by_tujuan").perWilayah], [["grand_total"], ["tiers", "grand_total"], false]);
+    assert.ok(plan("volume_by_gerai", null, ["period"]).perWilayah, "+ Periode chip → per wilayah too");
+    assert.deepStrictEqual(V.chartPlan({ wilayahId: null, groupBy: ["period"], metrics: ["avg_berat"] }).kinds.avg_berat, ["line", "bar"], "no pie of an average");
+    const list = V.exportChartList(monthly, "grand_total", ["Cianjur", "Garut"], "xlsx");
+    assert.deepStrictEqual(list.map((c) => [c.section, c.metric, c.kind, c.wilayah || ""]), [
+      ["collective", "tiers", "line", ""], ["collective", "tiers", "bar", ""], ["collective", "tiers", "pie", ""],
+      ["collective", "grand_total", "line", ""], ["collective", "grand_total", "bar", ""],
+      ["wilayah", "grand_total", "bar", "Cianjur"], ["wilayah", "grand_total", "bar", "Garut"],
+    ]);
+    assert.ok(V.exportChartList(monthly, "tiers", ["Cianjur"], "pdf").every((c) => c.section === "collective"), "pdf: collective only");
+    assert.deepStrictEqual(V.exportChartList(monthly, "tiers", ["Cianjur"], "csv"), []);
+    assert.strictEqual(V.exportChartList(plan("volume_by_gerai"), "tiers", ["Cianjur"], "xlsx").filter((c) => c.section === "wilayah").length, 0);
+    assert.deepStrictEqual(V.exportChartList(V.chartPlan({ wilayahId: null, groupBy: ["period"], metrics: ["sum_berat"] }), "tiers", ["A"], "xlsx").slice(-1)[0].metric, "sum_berat", "a metric not on screen falls back to the first");
+    assert.ok(V.treeGrouped(["wilayah", "tujuan_kecamatan"]) && !V.treeGrouped(["period"]));
+    assert.strictEqual(V.perWilayahCharts({ wilayahId: null, groupBy: ["period"] }), CH.perWilayahCharts({ wilayahId: null, groupBy: ["period"] }), "same rule as the server");
+  });
+
   section("charts (src/lib/volumeChart.ts)");
   const C = loadTs("src/lib/volumeChart.ts");
   const L = { invalid: "Invalid", unmatched: "Outside", folded: (m) => `≥ ${m} KG (combined)`, other: "Other", empty: "(empty)", total: "Grand Total" };
@@ -839,6 +975,26 @@ async function main() {
     const one = C.pieChartSvg({ title: "t", totals: { "tier:1-2": 4, "tier:3+": 0, t_invalid: 0 }, series: s, fmt, pct: (n) => `${n}%`, totalLabel: "x" });
     assert.ok(/<circle [^>]*data-tip="1-2 KG: 4 \(100%\)"/.test(one), "a single 100 % slice is a ring");
     assert.deepStrictEqual(C.svgSize(pie), { width: 960, height: 300 });
+  });
+  await test("measure charts + per-wilayah stacked bars: one colour per measure, dashed grid + Y pills, 2 px gaps, legend, hover texts", () => {
+    const fmt = (n) => String(n);
+    const m = C.measureSeries("sum_berat", "Total berat (kg)");
+    assert.deepStrictEqual([m.keys, m.color], [["sum_berat"], C.BAR_COLORS[0]]);
+    const pb = C.periodBars({ labels: ["Jun 2026", "Jul 2026"], tips: ["Juni 2026 (2026-06)", "Juli 2026 (2026-07)"], rows: [{ sum_berat: 12.5 }, { sum_berat: 3 }], series: m, fmt });
+    assert.deepStrictEqual(pb.map((b) => [b.label, b.value, b.color]), [["Jun 2026", 12.5, m.color], ["Jul 2026", 3, m.color]], "one colour: the same measure every month");
+    assert.strictEqual(pb[0].tip, "Juni 2026 (2026-06)\nTotal berat (kg): 12.5");
+    const avgLine = C.lineChartSvg({ title: "t", periods: ["2026-06", "2026-07"], rows: [{ avg_berat: 1.5 }, { avg_berat: 2 }], series: [C.measureSeries("avg_berat", "Avg")], fmt, showTotal: false });
+    assert.ok(!avgLine.includes(">3.5<"), "no sum of averages in the panel corner");
+    const s = C.chartSeries(T(["1-2", "3+"]), { t_invalid: 1, t_unmatched: 0 }, L);
+    const st = C.stackedBarChartSvg({ title: "Cianjur", labels: ["Jun 2026", "Jul 2026"], tips: ["Juni", "Juli"], rows: [{ "tier:1-2": 5, "tier:3+": 2, t_invalid: 1 }, { "tier:1-2": 0, "tier:3+": 4, t_invalid: 0 }], series: s, fmt, totalLabel: "Grand Total", width: 560 });
+    assert.ok(/viewBox="0 0 560 \d+"/.test(st));
+    assert.strictEqual((st.match(/data-tip="Juni&#10;/g) || []).length, 4, "3 segments + the column target in June");
+    assert.ok(st.includes('data-tip="Juni&#10;3+ KG: 2"') && st.includes('data-tip="Juli&#10;Grand Total: 4"'));
+    assert.ok(st.includes("stroke-dasharray") && /<rect [^>]*rx="9" fill="#1b64be"/.test(st), "bar styling kept");
+    assert.ok(/>8</.test(st) && />4</.test(st), "column totals on top");
+    assert.ok(st.includes(">1-2 KG<") && st.includes(">Invalid<"), "legend");
+    const seg = /<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" fill="#84b9f3"/.exec(st);
+    assert.ok(seg, "lower segment drawn as a rect");
   });
   await test("nice axis scale", () => {
     assert.deepStrictEqual(C.niceScale(0), { max: 1, step: 1 });

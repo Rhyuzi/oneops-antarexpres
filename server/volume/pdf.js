@@ -93,12 +93,18 @@ function jpegInfo(buf) {
  * @param {{
  *   title: string, meta: string[], summary: Array<[string, string]>,
  *   charts: Array<{ title: string, jpeg: Buffer }>,
- *   table: { columns: Array<{ title: string, numeric: boolean }>, rows: Array<string[] | { group: string }>, totals?: string[] | null },
- *          a { group } row is drawn bold, shaded, across the whole table (Wilayah group header)
+ *   table: { columns: Array<{ title: string, numeric: boolean }>, rows: Array<string[] | { cells, indent? } | { group, level?, cells? }>, totals?: string[] | null },
+ *          a { group } row (group tree, server/volume/tree.js) is drawn bold and shaded by level,
+ *          its label indented by level, with its subtotal cells; { cells, indent } = a row indented under its groups
  *   note?: string, footer: string
  * }} report
  * @returns {Buffer}
  */
+/** Cells of a table row (plain array, { cells } or a { group } row). */
+const cellsOf = (r) => (Array.isArray(r) ? r : r && r.cells ? r.cells : null);
+/** Left indent (pt) of a row's first cell: 8 pt per tree level. */
+const indentOf = (r) => (Array.isArray(r) || !r ? 0 : 8 * (Number(r.group !== undefined ? r.level : r.indent) || 0));
+
 function buildPdf(report) {
   const pages = []; // { ops: string[], images: Set<number> }
   let page;
@@ -164,7 +170,10 @@ function buildPdf(report) {
     const rowH = 14;
     const natural = columns.map((c, i) => {
       let w = textWidth(c.title, size, true);
-      for (const r of rows.slice(0, 300)) if (Array.isArray(r)) w = Math.max(w, textWidth(r[i], size));
+      for (const r of rows.slice(0, 300)) {
+        const cells = cellsOf(r);
+        if (cells) w = Math.max(w, textWidth(cells[i], size, !Array.isArray(r) && r.group !== undefined) + (i === 0 ? indentOf(r) : 0));
+      }
       if (totals) w = Math.max(w, textWidth(totals[i], size, true));
       return Math.min(Math.max(w + 10, 36), 220);
     });
@@ -184,39 +193,33 @@ function buildPdf(report) {
     if (y - rowH * 3 < MARGIN + 16) newPage();
     else y -= 6;
     header();
-    const drawRow = (cells, bold, shade) => {
-      if (y - rowH < MARGIN + 16) {
+    const drawRow = (cells, bold, shade, indent = 0, keepNext = 1) => {
+      if (y - rowH * keepNext < MARGIN + 16) {
         newPage();
         header();
       }
-      if (shade) rect(MARGIN, y - rowH, widths.reduce((a, b) => a + b, 0), rowH, 0.97);
+      if (shade) rect(MARGIN, y - rowH, widths.reduce((a, b) => a + b, 0), rowH, shade === true ? 0.97 : shade);
       let x = MARGIN;
       columns.forEach((c, i) => {
-        const s = fit(cells[i], widths[i] - 6, size, bold);
-        const tx = c.numeric ? x + widths[i] - 3 - textWidth(s, size, bold) : x + 3;
+        const pad = i === 0 ? indent : 0;
+        const s = fit(cells[i], widths[i] - 6 - pad, size, bold);
+        const tx = c.numeric ? x + widths[i] - 3 - textWidth(s, size, bold) : x + 3 + pad;
         text(tx, y - rowH + 4, s, size, bold);
         x += widths[i];
       });
       y -= rowH;
     };
-    const drawGroup = (label) => {
-      if (y - rowH * 2 < MARGIN + 16) {
-        newPage();
-        header();
-      }
-      const total = widths.reduce((a, b) => a + b, 0);
-      rect(MARGIN, y - rowH, total, rowH, 0.9);
-      text(MARGIN + 3, y - rowH + 4, fit(label, total - 6, size, true), size, true);
-      y -= rowH;
-    };
+    const GROUP_SHADE = [0.86, 0.9, 0.94];
     let stripe = 0;
     rows.forEach((r) => {
-      if (!Array.isArray(r)) {
-        drawGroup(String(r.group));
+      if (!Array.isArray(r) && r.group !== undefined) {
+        // A group row: kept with at least one row below it.
+        const cells = r.cells || [String(r.group), ...columns.slice(1).map(() => "")];
+        drawRow(cells, true, GROUP_SHADE[Math.min(r.level || 0, GROUP_SHADE.length - 1)], indentOf(r), 2);
         stripe = 0;
         return;
       }
-      drawRow(r, false, stripe++ % 2 === 1);
+      drawRow(cellsOf(r), false, stripe++ % 2 === 1, indentOf(r));
     });
     if (totals) drawRow(totals, true, true);
   }

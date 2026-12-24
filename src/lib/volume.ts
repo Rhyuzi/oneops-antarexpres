@@ -63,7 +63,55 @@ export function orderGroupBy(list: string[]): string[] {
   if (!(list.includes('wilayah') && list.includes('period'))) return list
   return ['wilayah', 'period', ...list.filter((g) => g !== 'wilayah' && g !== 'period')]
 }
-export const wilayahGrouped = (list: string[]): boolean => list[0] === 'wilayah' && list[1] === 'period'
+/**
+ * Two or more fields → group tree (server/volume/tree.js lays it out): field 1
+ * the top group row, the next ones nested, the last one the rows.
+ */
+export const treeGrouped = (list: string[]): boolean => list.length >= 2
+
+// ---------------------------------------------------------------------------
+// Charts: what is drawn follows the APPLIED preset / fields / metrics
+// (server/volume/chart.js reads the matching data).
+// ---------------------------------------------------------------------------
+
+export type ChartKind = 'line' | 'bar' | 'pie'
+/** "tiers" = the weight tier charts; else one measure. */
+export type ChartMetric = 'tiers' | 'grand_total' | 'sum_berat' | 'avg_berat' | 'sum_berat_volume' | 'sum_total_biaya'
+export const CHART_MEASURES: ChartMetric[] = ['grand_total', 'sum_berat', 'avg_berat', 'sum_berat_volume', 'sum_total_biaya']
+const isBucket = (k: string): boolean => k.startsWith('tier:') || k === INVALID_TIER || k === UNMATCHED_TIER
+
+/** Per-wilayah charts? Every wilayah in scope + Periode chosen (same rule as the server). */
+export const perWilayahCharts = (cfg: { wilayahId: number | null; groupBy: string[] }): boolean => !cfg.wilayahId && cfg.groupBy.includes('period')
+
+export interface ChartPlan {
+  /** Chart metrics in order: the tiers (when a tier column is chosen), then the chosen measures. */
+  metrics: ChartMetric[]
+  /** Chart types of each metric: tiers line / bar / pie; a measure line / bar (a share of an average means nothing). */
+  kinds: Record<string, ChartKind[]>
+  /** Charts per wilayah as well (and the collective one over every wilayah). */
+  perWilayah: boolean
+}
+export function chartPlan(cfg: { wilayahId: number | null; groupBy: string[]; metrics: string[] }): ChartPlan {
+  const metrics: ChartMetric[] = [...(cfg.metrics.some(isBucket) ? (['tiers'] as ChartMetric[]) : []), ...CHART_MEASURES.filter((m) => cfg.metrics.includes(m))]
+  if (!metrics.length) metrics.push('grand_total')
+  const kinds: Record<string, ChartKind[]> = {}
+  for (const m of metrics) kinds[m] = m === 'tiers' ? ['line', 'bar', 'pie'] : ['line', 'bar']
+  return { metrics, kinds, perWilayah: perWilayahCharts(cfg) }
+}
+
+export interface ExportChart { section: 'collective' | 'wilayah'; metric: ChartMetric; kind: ChartKind; wilayah?: string }
+/**
+ * Charts of an export: every collective chart of the plan (metric × type) and,
+ * for .xlsx with per-wilayah charts, one chart per wilayah of the metric on
+ * screen (bars per month; tiers stacked).
+ */
+export function exportChartList(plan: ChartPlan, activeMetric: ChartMetric, wilayahNames: string[], format: 'xlsx' | 'pdf' | 'csv'): ExportChart[] {
+  if (format === 'csv') return []
+  const out: ExportChart[] = plan.metrics.flatMap((metric) => plan.kinds[metric].map((kind) => ({ section: 'collective' as const, metric, kind })))
+  const metric = plan.metrics.includes(activeMetric) ? activeMetric : plan.metrics[0]
+  if (format === 'xlsx' && plan.perWilayah) for (const wilayah of wilayahNames) out.push({ section: 'wilayah', metric, kind: 'bar', wilayah })
+  return out
+}
 
 export function monthsBetween(a: string, b: string): number {
   const [ya, ma] = a.split('-').map(Number)

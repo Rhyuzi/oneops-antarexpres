@@ -243,7 +243,40 @@ async function main() {
       assert.strictEqual(r.json.totals.grand_total, 5);
       const only = await request("GET", `/api/volume/chart?${qs({ periodFrom: "2026-11", wilayahId: wId, groupBy: "period" })}`);
       assert.strictEqual(only.json.byCategory, null, "no bar data without a field other than period");
+      assert.strictEqual(only.json.byWilayah, null, "one wilayah: no per-wilayah data");
       assert.ok(!JSON.stringify(r.json).includes("Rahasia"));
+    });
+
+    await test("chart data, every wilayah + Periode: per wilayah × month (one scan) + the collective months; chosen measures included", async () => {
+      // December only exists in this test's upload, so "every wilayah" stays small.
+      const r = await request("GET", `/api/volume/chart?${qs({ periodFrom: "2026-12", periodTo: "2026-12", groupBy: "wilayah,period", metrics: "tiers,grand_total,avg_berat,sum_total_biaya" })}`);
+      assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+      assert.deepStrictEqual(r.json.metrics.slice(-3), ["grand_total", "avg_berat", "sum_total_biaya"], "the chosen measures, no Berat Asli");
+      const mine = r.json.byWilayah.filter((x) => x.wilayah === W);
+      assert.deepStrictEqual(mine.map((x) => [x.period, x["tier:5"], x.grand_total, x.avg_berat]), [["2026-12", 1, 1, 5]]);
+      const dec = r.json.byPeriod.find((x) => x.period === "2026-12");
+      assert.strictEqual(dec.grand_total, r.json.byWilayah.reduce((a, x) => a + x.grand_total, 0), "collective = sum of the wilayah");
+      assert.strictEqual(r.json.totals.grand_total, dec.grand_total);
+      assert.strictEqual(r.json.byCategory.dim, "wilayah", "bars: one per wilayah");
+    });
+
+    await test("pivot group tree (≥ 2 fields, WITH ROLLUP): group rows once with subtotals (average exact), rows below; a page starting mid-block repeats its parent", async () => {
+      const q = { periodFrom: "2026-11", periodTo: "2026-12", wilayahId: wId, groupBy: "period,tujuan_kota", metrics: "grand_total,avg_berat" };
+      let r = await summary(q);
+      assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+      const view = (e) => (e.type === "group" ? ["group", e.level, e.value, e.values && e.values.grand_total, e.values && e.values.avg_berat, e.continued] : ["row", e.level, e.row.tujuan_kota, e.row.grand_total, e.row.avg_berat]);
+      assert.deepStrictEqual(r.json.entries.map(view), [
+        ["group", 0, "2026-11", 4, 13, false],
+        ["row", 1, "Kab. Ciamis", 1, 7],
+        ["row", 1, "Kota Tasikmalaya", 3, 16],
+        ["group", 0, "2026-12", 1, 5, false],
+        ["row", 1, "Kota Tasikmalaya", 1, 5],
+      ]);
+      assert.deepStrictEqual([r.json.total, r.json.rows.length], [5, 3], "group rows take a line of the page; rows = the normal rows");
+      r = await summary({ ...q, page: 2, pageSize: 2 });
+      assert.deepStrictEqual(r.json.entries.map(view), [["group", 0, "2026-11", null, null, true], ["row", 1, "Kota Tasikmalaya", 3, 16], ["group", 0, "2026-12", 1, 5, false]]);
+      r = await summary({ ...q, sort: "grand_total", dir: "desc" });
+      assert.deepStrictEqual(r.json.entries.filter((e) => e.type === "row").map((e) => e.row.tujuan_kota), ["Kota Tasikmalaya", "Kab. Ciamis", "Kota Tasikmalaya"], "sorted inside each month");
     });
 
     await test("tier change (volume.manage_tiers): 1-2, 3, 4, 8+ → every month, the pivot and the charts recalculated at once; audited", async () => {
@@ -393,9 +426,13 @@ async function main() {
       await wb.xlsx.load(r.buf);
       assert.deepStrictEqual(wb.worksheets.map((w) => w.name), ["Pivot", "Tier breakdown", "Charts", "Info"]);
       const ws = wb.getWorksheet("Pivot");
-      assert.deepStrictEqual(ws.getRow(1).values.slice(1), ["Period", "Month", "Destination city", "1-2 KG", "3 KG", "4 KG", "8+ KG", "Invalid weight (<=0 / empty)", "Outside the tiers", "Resi count"]);
-      assert.deepStrictEqual(ws.getRow(2).values.slice(1), ["2026-11", "November", "Kota Tasikmalaya", 1, 0, 0, 1, 0, 0, 2]);
-      assert.deepStrictEqual(ws.getRow(4).values.slice(1), ["Grand Total", "", "", 1, 0, 0, 1, 0, 1, 3]);
+      // Group tree: Periode = group row (month name next to it, subtotals), Tujuan Kota below it.
+      assert.deepStrictEqual(ws.getRow(1).values.slice(1), ["Period / Destination city", "1-2 KG", "3 KG", "4 KG", "8+ KG", "Invalid weight (<=0 / empty)", "Outside the tiers", "Resi count"]);
+      assert.deepStrictEqual(ws.getRow(2).values.slice(1), ["2026-11 (November)", 1, 0, 0, 1, 0, 0, 2]);
+      assert.deepStrictEqual([ws.getRow(2).font.bold, ws.getRow(3).outlineLevel, ws.getRow(3).getCell(1).alignment.indent], [true, 1, 1]);
+      assert.deepStrictEqual(ws.getRow(3).values.slice(1), ["Kota Tasikmalaya", 1, 0, 0, 1, 0, 0, 2]);
+      assert.deepStrictEqual(ws.getRow(4).values.slice(1), ["2026-12 (December)", 0, 0, 0, 0, 0, 1, 1]);
+      assert.deepStrictEqual(ws.getRow(6).values.slice(1), ["Grand Total", 1, 0, 0, 1, 0, 1, 3]);
       // The monthly breakdown of the same wilayah + months, newest first, with the month names.
       const bt = wb.getWorksheet("Tier breakdown");
       assert.deepStrictEqual([bt.getRow(2).getCell(1).value, bt.getRow(2).getCell(2).value, bt.getRow(3).getCell(1).value, bt.getRow(3).getCell(2).value], ["2026-12", "December", "2026-11", "November"]);
@@ -421,8 +458,15 @@ async function main() {
       const q = { periodFrom: "2026-11", wilayahId: wId, groupBy: ["period"], format: "xlsx" };
       let r = await request("POST", "/api/volume/export", { json: { ...q, charts: [{ title: "x", png: Buffer.from("<svg onload=alert(1)>").toString("base64") }] } });
       assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"]);
-      r = await request("POST", "/api/volume/export", { json: { ...q, charts: Array.from({ length: 4 }, () => ({ title: "x", png: pngOf(10, 10).toString("base64") })) } });
-      assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"]);
+      r = await request("POST", "/api/volume/export", { json: { ...q, charts: Array.from({ length: 17 }, () => ({ title: "x", png: pngOf(10, 10).toString("base64") })) } });
+      assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"], "> 16 collective charts");
+      r = await request("POST", "/api/volume/export", { json: { ...q, charts: Array.from({ length: 201 }, () => ({ title: "x", section: "wilayah", png: pngOf(10, 10).toString("base64") })) } });
+      assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"], "> 200 per-wilayah charts");
+      r = await request("POST", "/api/volume/export", { json: { ...q, charts: [{ title: "Total", png: pngOf(20, 10).toString("base64") }, ...[1, 2, 3].map((i) => ({ title: `W${i}`, section: "wilayah", png: pngOf(20, 10).toString("base64") }))] } });
+      assert.strictEqual(r.status, 200);
+      const wbc = new ExcelJS.Workbook();
+      await wbc.xlsx.load(r.buf);
+      assert.deepStrictEqual([wbc.getWorksheet("Diagram").getImages().length, wbc.getWorksheet("Diagram per Wilayah").getImages().length], [1, 3]);
       r = await request("POST", "/api/volume/export", { json: { ...q, charts: [{ title: "x", png: pngOf(4001, 10).toString("base64") }] } });
       assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"]);
       r = await request("POST", "/api/volume/export", { json: { ...q, charts: [{ title: "x", png: "not base64 !!" }] } });

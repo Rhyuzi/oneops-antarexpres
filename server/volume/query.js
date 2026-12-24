@@ -176,8 +176,11 @@ function orderGroupBy(list) {
   if (!(list.includes("wilayah") && list.includes("period"))) return list;
   return ["wilayah", "period", ...list.filter((g) => g !== "wilayah" && g !== "period")];
 }
-/** True when rows are shown / exported as Wilayah groups with Periode sub-rows. */
-const wilayahGrouped = (q) => Boolean(q && q.groupBy && q.groupBy[0] === "wilayah" && q.groupBy[1] === "period");
+/**
+ * Two or more fields → group tree (server/volume/tree.js): field 1 = top group
+ * row, the next ones nested, the last one the rows; subtotals per group.
+ */
+const treeGrouped = (q) => Boolean(q && q.groupBy && q.groupBy.length >= 2);
 
 /** WHERE clause + params shared by every query. */
 function whereOf(q) {
@@ -196,8 +199,10 @@ function whereOf(q) {
 
 const FROM = "FROM volume_aggregates a JOIN volume_snapshots s ON s.id = a.snapshot_id JOIN master_wilayah w ON w.id = s.wilayah_id";
 
-/** SELECT parts + alias maps for a query. */
-function selectParts(q, tiers) {
+const groupSql = (g, tree) => (tree && g === "berat" ? "IFNULL(a.berat, -1)" : GROUP_SQL[g]);
+
+/** SELECT parts + alias maps for a query. tree: Berat NULL as -1 (a rollup subtotal is the only NULL). */
+function selectParts(q, tiers, tree = false) {
   const catalog = metricCatalog(tiers);
   const metricDefs = catalog.filter((m) => q.metrics.includes(m.key));
   const alias = {};
@@ -205,28 +210,30 @@ function selectParts(q, tiers) {
   metricDefs.forEach((m, i) => (alias[m.key] = `m${i}`));
   return {
     alias,
-    groupCols: q.groupBy.map((g) => `${GROUP_SQL[g]} AS ${alias[g]}`),
-    groupExpr: q.groupBy.map((g) => GROUP_SQL[g]),
+    groupCols: q.groupBy.map((g) => `${groupSql(g, tree)} AS ${alias[g]}`),
+    groupExpr: q.groupBy.map((g) => groupSql(g, tree)),
     metricCols: metricDefs.map((m) => `${m.sql} AS ${alias[m.key]}`),
   };
 }
 
 /**
- * @returns {{ rows, count, totals, alias }} — rows: one page; limit = false →
+ * @returns {{ rows, count, totals, alias, tree }} — rows: one page; limit = false →
  *   every group (export / chart, capped by maxRows).
+ *
+ * Two or more fields (tree, unless flat): GROUP BY … WITH ROLLUP in a subquery
+ * (MariaDB / MySQL both allow ORDER BY + LIMIT outside it). A row whose field k
+ * is NULL is the subtotal of the fields before k; the grand total (field 1
+ * NULL) is left out (the totals query has it). Order: each parent field (ASC,
+ * or the chosen direction when sorted by it), its subtotal row first, then the
+ * sort column inside the innermost group, then the last field.
  */
-function buildSummarySql(q, tiers, { limit = true, maxRows = null } = {}) {
+function buildSummarySql(q, tiers, { limit = true, maxRows = null, flat = false } = {}) {
   const { where, params } = whereOf(q);
-  const { alias, groupCols, groupExpr, metricCols } = selectParts(q, tiers);
+  const tree = !flat && treeGrouped(q);
+  const { alias, groupCols, groupExpr, metricCols } = selectParts(q, tiers, tree);
   const select = [...groupCols, ...metricCols].join(", ");
   const group = groupExpr.length ? ` GROUP BY ${groupExpr.join(", ")}` : "";
   const dirSql = q.dir === "asc" ? "ASC" : "DESC";
-  // Grouped by Wilayah → Periode: the wilayah blocks stay together (the sort applies inside each block).
-  const order = !groupExpr.length
-    ? ""
-    : wilayahGrouped(q)
-      ? ` ORDER BY ${alias.wilayah} ${q.sort === "wilayah" ? dirSql : "ASC"}${q.sort === "wilayah" ? "" : `, ${alias[q.sort]} ${dirSql}`}${q.groupBy.slice(1).map((g) => `, ${alias[g]} ASC`).join("")}`
-      : ` ORDER BY ${alias[q.sort]} ${dirSql}${q.groupBy.map((g) => `, ${alias[g]} ASC`).join("")}`;
   let tail = "";
   const rowParams = [...params];
   if (limit && groupExpr.length) {
@@ -236,11 +243,30 @@ function buildSummarySql(q, tiers, { limit = true, maxRows = null } = {}) {
     tail = " LIMIT ?";
     rowParams.push(maxRows + 1); // one more = "too many" signal
   }
+  const totals = { sql: `SELECT ${metricCols.join(", ")} ${FROM} WHERE ${where}`, params: [...params] };
+  if (tree) {
+    const n = q.groupBy.length;
+    const dirOf = (k) => (q.sort === q.groupBy[k] ? dirSql : "ASC");
+    const order = [];
+    for (let k = 0; k < n - 1; k++) order.push(`r.g${k} ${dirOf(k)}`, `(r.g${k + 1} IS NULL) DESC`);
+    if (!q.groupBy.includes(q.sort)) order.push(`r.${alias[q.sort]} ${dirSql}`);
+    order.push(`r.g${n - 1} ${dirOf(n - 1)}`);
+    const inner = `SELECT ${select} ${FROM} WHERE ${where}${group} WITH ROLLUP`;
+    return {
+      alias,
+      tree,
+      rows: { sql: `SELECT r.* FROM (${inner}) r WHERE r.g0 IS NOT NULL ORDER BY ${order.join(", ")}${tail}`, params: rowParams },
+      count: { sql: `SELECT COUNT(*) AS n FROM (${inner}) r WHERE r.g0 IS NOT NULL`, params: [...params] },
+      totals,
+    };
+  }
+  const order = groupExpr.length ? ` ORDER BY ${alias[q.sort]} ${dirSql}${q.groupBy.map((g) => `, ${alias[g]} ASC`).join("")}` : "";
   return {
     alias,
+    tree,
     rows: { sql: `SELECT ${select} ${FROM} WHERE ${where}${group}${order}${tail}`, params: rowParams },
     count: groupExpr.length ? { sql: `SELECT COUNT(*) AS n FROM (SELECT 1 ${FROM} WHERE ${where}${group}) x`, params: [...params] } : null,
-    totals: { sql: `SELECT ${metricCols.join(", ")} ${FROM} WHERE ${where}`, params: [...params] },
+    totals,
   };
 }
 
@@ -263,13 +289,22 @@ function buildValuesSql(q, dim, search, limitN = 50) {
   };
 }
 
-/** DB row (aliases) → { field: value, metric: number }. */
-function numericRow(row, q, alias) {
+/**
+ * DB row (aliases) → { field: value, metric: number }. tree: rollup rows get
+ * `_level` = number of leading fields set (N = a normal row); Berat -1 = invalid.
+ */
+function numericRow(row, q, alias, tree = false) {
   const out = {};
+  let level = 0;
+  let open = true;
   for (const g of q.groupBy) {
     const v = row[alias[g]];
-    out[g] = v === null || v === undefined ? "" : g === "berat" ? String(Number(v)) : String(v);
+    const isNull = v === null || v === undefined;
+    if (open && !isNull) level++;
+    else open = false;
+    out[g] = isNull || (g === "berat" && Number(v) < 0) ? "" : g === "berat" ? String(Number(v)) : String(v);
   }
+  if (tree) out._level = level;
   for (const m of q.metrics) {
     const v = row[alias[m]];
     out[m] = v === null || v === undefined ? null : Number(v);
@@ -290,7 +325,7 @@ module.exports = {
   defaultMetrics,
   normalizeQuery,
   orderGroupBy,
-  wilayahGrouped,
+  treeGrouped,
   buildSummarySql,
   buildValuesSql,
   numericRow,

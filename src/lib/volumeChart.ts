@@ -18,6 +18,10 @@
  *   bar   vertical bars, one colour per bar: per category (biggest first) when a
  *         field is grouped, else one bar per tier; dashed grid, Y values in pills
  *   pie   donut of the tier share of the Grand Total
+ *   stack stacked bars per month (per-wilayah tier chart): one segment per
+ *         tier series, legend above, 2 px surface gap between segments
+ * A single measure (Jumlah resi, Total berat, Rata-rata berat, …) is one
+ * series (measureSeries): one line panel, or bars in one colour per month.
  */
 import type { Tier } from './volume'
 
@@ -95,6 +99,8 @@ export function lineChartSvg(opts: {
   series: ChartSeries[]
   fmt: (n: number) => string
   width?: number
+  /** Sum of the panel in its corner (off for an average: a sum of averages means nothing). */
+  showTotal?: boolean
 }): string {
   const W = opts.width || 960
   const cols = opts.series.length <= 2 ? opts.series.length || 1 : opts.series.length <= 4 ? 2 : 3
@@ -117,7 +123,7 @@ export function lineChartSvg(opts: {
     const yAt = (v: number): number => bottom - ((bottom - top) * v) / max
     const total = values.reduce((a, b) => a + b, 0)
     parts.push(`<text x="${px}" y="${py + 14}" font-size="13" font-weight="700" fill="${TEXT}">${esc(s.label)}</text>`)
-    parts.push(`<text x="${px + panelW - 4}" y="${py + 14}" font-size="12" text-anchor="end" fill="${TEXT_2}">${esc(opts.fmt(total))}</text>`)
+    if (opts.showTotal !== false) parts.push(`<text x="${px + panelW - 4}" y="${py + 14}" font-size="12" text-anchor="end" fill="${TEXT_2}">${esc(opts.fmt(total))}</text>`)
     for (let v = 0; v <= max + 1e-9; v += step) {
       const y = yAt(v)
       parts.push(`<line x1="${left}" x2="${right}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${GRID}" stroke-width="1" stroke-dasharray="5 4"/>`)
@@ -179,6 +185,17 @@ export function tierBars(opts: { totals: Row; series: ChartSeries[]; fmt: (n: nu
   const values = opts.series.map((s) => seriesValue(opts.totals, s))
   const total = values.reduce((a, b) => a + b, 0)
   return opts.series.map((s, i) => ({ label: s.label, value: values[i], color: s.color, tip: `${s.label}\n${opts.fmt(values[i])}${total ? ` (${opts.pct((100 * values[i]) / total)})` : ''}` }))
+}
+
+/** One measure as a chart series (one colour). */
+export const measureSeries = (key: string, label: string): ChartSeries => ({ key, label, color: BAR_COLORS[0], keys: [key] })
+
+/** One bar per month of a single measure — one colour (same entity), name = the month. */
+export function periodBars(opts: { labels: string[]; tips: string[]; rows: Row[]; series: ChartSeries; fmt: (n: number) => string }): Bar[] {
+  return opts.rows.map((r, i) => {
+    const value = seriesValue(r, opts.series)
+    return { label: opts.labels[i], value, color: opts.series.color, tip: `${opts.tips[i]}\n${opts.series.label}: ${opts.fmt(value)}` }
+  })
 }
 
 /** Up to two lines of at most `max` characters (word wrap, then "…"). */
@@ -263,6 +280,82 @@ export function barChartSvg(opts: { title: string; bars: Bar[]; fmt: (n: number)
     wrapLabel(b.label, maxChars).forEach((line, j) => {
       parts.push(`<text x="${cx.toFixed(1)}" y="${bottom + 17 + j * 14}" font-size="11" text-anchor="middle" fill="${TEXT_2}">${esc(line)}</text>`)
     })
+  })
+  return frame(W, H, parts.join(''), opts.title)
+}
+
+/**
+ * Stacked bars (one column per label, one segment per series, bottom-up in
+ * series order) with the bar styling above: dashed grid, Y values in pills,
+ * a 2 px surface gap between segments, rounded top, total on top of every
+ * column; legend (series names) above the plot. Every segment has a hover text.
+ */
+export function stackedBarChartSvg(opts: { title: string; labels: string[]; tips: string[]; rows: Row[]; series: ChartSeries[]; fmt: (n: number) => string; totalLabel: string; width?: number }): string {
+  const W = opts.width || 960
+  const n = opts.labels.length || 1
+  const totals = opts.rows.map((r) => opts.series.reduce((a, s) => a + seriesValue(r, s), 0))
+  const { max, step } = niceScale(Math.max(...totals, 0), 4)
+  const ticks: number[] = []
+  for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v)
+  const pillW = Math.max(36, ...ticks.map((v) => opts.fmt(v).length * 6.6 + 16))
+  const left = 16 + pillW + 12
+  const right = W - 16
+  // Legend: wraps to as many lines as needed.
+  const legend: string[] = []
+  let lx = left
+  let ly = 18
+  for (const s of opts.series) {
+    const w = 18 + s.label.length * 6.4 + 14
+    if (lx + w > right && lx > left) {
+      lx = left
+      ly += 18
+    }
+    legend.push(`<rect x="${lx}" y="${ly - 9}" width="10" height="10" rx="2" fill="${s.color}"/><text x="${lx + 15}" y="${ly}" font-size="11" fill="${TEXT}">${esc(s.label)}</text>`)
+    lx += w
+  }
+  const top = ly + 22
+  const plotH = 220
+  const bottom = top + plotH
+  const H = bottom + 46
+  const yAt = (v: number): number => bottom - (plotH * v) / max
+  const slot = (right - left) / n
+  const barW = Math.min(56, Math.max(8, slot * 0.6))
+  const maxChars = Math.max(4, Math.floor((slot - 6) / 6.2))
+  const parts: string[] = [...legend]
+  ticks.forEach((v) => {
+    const y = yAt(v).toFixed(1)
+    parts.push(v === 0
+      ? `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="#cbd5e1" stroke-width="1"/>`
+      : `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="${GRID}" stroke-width="1" stroke-dasharray="5 4"/>`)
+    const label = opts.fmt(v)
+    const w = label.length * 6.6 + 16
+    parts.push(`<rect x="${(left - 10 - w).toFixed(1)}" y="${(Number(y) - 9).toFixed(1)}" width="${w.toFixed(1)}" height="18" rx="9" fill="${PILL}"/>`)
+    parts.push(`<text x="${(left - 10 - w / 2).toFixed(1)}" y="${(Number(y) + 4).toFixed(1)}" font-size="11" font-weight="600" text-anchor="middle" fill="${PILL_TEXT}">${esc(label)}</text>`)
+  })
+  opts.rows.forEach((r, i) => {
+    const cx = left + slot * (i + 0.5)
+    const x = cx - barW / 2
+    let base = bottom
+    const segs = opts.series.map((s) => ({ s, v: seriesValue(r, s) })).filter((g) => g.v > 0)
+    segs.forEach((g, j) => {
+      const h = Math.max(1, (plotH * g.v) / max)
+      const y = base - h
+      const last = j === segs.length - 1
+      const tip = escTip(`${opts.tips[i]}\n${g.s.label}: ${opts.fmt(g.v)}`)
+      // 2 px surface gap on top of every segment below the last one.
+      const gap = last ? 0 : Math.min(2, h / 2)
+      if (last) {
+        const rr = Math.min(4, h, barW / 2)
+        parts.push(`<path d="M ${x.toFixed(1)} ${base.toFixed(1)} V ${(y + rr).toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + rr).toFixed(1)} ${y.toFixed(1)} H ${(x + barW - rr).toFixed(1)} Q ${(x + barW).toFixed(1)} ${y.toFixed(1)} ${(x + barW).toFixed(1)} ${(y + rr).toFixed(1)} V ${base.toFixed(1)} Z" fill="${g.s.color}" data-tip="${tip}"/>`)
+      } else parts.push(`<rect x="${x.toFixed(1)}" y="${(y + gap).toFixed(1)}" width="${barW.toFixed(1)}" height="${(h - gap).toFixed(1)}" fill="${g.s.color}" data-tip="${tip}"/>`)
+      base = y
+    })
+    parts.push(`<text x="${cx.toFixed(1)}" y="${(yAt(totals[i]) - 6).toFixed(1)}" font-size="11" font-weight="600" text-anchor="middle" fill="${TEXT}">${esc(opts.fmt(totals[i]))}</text>`)
+    wrapLabel(opts.labels[i], maxChars).forEach((line, j) => {
+      parts.push(`<text x="${cx.toFixed(1)}" y="${bottom + 17 + j * 14}" font-size="11" text-anchor="middle" fill="${TEXT_2}">${esc(line)}</text>`)
+    })
+    // Column hit target: the column total.
+    parts.push(`<rect x="${(cx - slot / 2 + 1).toFixed(1)}" y="${top}" width="${Math.max(1, slot - 2).toFixed(1)}" height="${(yAt(totals[i]) - top).toFixed(1)}" fill="transparent" data-tip="${escTip(`${opts.tips[i]}\n${opts.totalLabel}: ${opts.fmt(totals[i])}`)}"/>`)
   })
   return frame(W, H, parts.join(''), opts.title)
 }

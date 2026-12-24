@@ -13,13 +13,15 @@
  *   GET    /snapshots?wilayahId&periodFrom&periodTo&sort&dir&page&pageSize
  *                                                     stored months with their tier breakdown (paged)
  *   GET    /summary?periodFrom&periodTo&wilayahId&groupBy&metrics&filters&sort&dir&page&pageSize
- *          aggregated pivot page (≤ 200 rows) + totals — never raw rows
- *   GET    /chart?…same query…               chart data: tier buckets per month, per first field (top 12 +
- *                                            the rest) and in total — aggregates only
+ *          aggregated pivot page (≤ 200 lines) + totals — never raw rows; entries = the page laid out
+ *          as the group tree (server/volume/tree.js: group rows with subtotals, nested by field order)
+ *   GET    /chart?…same query…               chart data: tier buckets + the chosen measures per month, per
+ *                                            first field (top 12 + the rest), in total, and per wilayah ×
+ *                                            month when every wilayah + Periode is chosen — aggregates only
  *   GET    /values?dim&q&…                   values of one field for the filter picker (≤ 50)
  *   POST   /export  volume.export            { …query, format: "xlsx"|"pdf"|"csv", lang, charts: [{ title,
- *                                            png, jpeg }] } → pivot (+ charts) of the chosen fields / metrics /
- *                                            months (≤ VOLUME_EXPORT_MAX_ROWS groups)
+ *                                            png, jpeg, section: "collective"|"wilayah" }] } → pivot (+ charts)
+ *                                            of the chosen fields / metrics / months (≤ VOLUME_EXPORT_MAX_ROWS lines)
  *   POST   /uploads?wilayahId&dateBasis&fileName   volume.upload — the raw file as the body
  *                                            (application/octet-stream, ≤ VOLUME_MAX_UPLOAD_MB), queued
  *   GET    /jobs, /jobs/:id                  upload jobs: queued / processing / done / failed + progress
@@ -40,7 +42,8 @@ const store = require("../volume/store");
 const queue = require("../volume/queue");
 const tierStore = require("../volume/tiers");
 const { detectFormat } = require("../volume/reader");
-const { toCsv, buildXlsx, buildPdfReport, pngSize } = require("../volume/export");
+const { toCsv, buildXlsx, buildPdfReport, pngSize, leafRows } = require("../volume/export");
+const chartRules = require("../volume/chart");
 const { jpegInfo } = require("../volume/pdf");
 const dwSource = require("../dataWarriorSource");
 const { VolumeError, normalizeQuery, metricCatalog, tierBucketKeys, defaultMetrics } = require("../volume/query");
@@ -48,11 +51,13 @@ const { DIMENSIONS, BUILTIN_PRESETS, MAX_TIERS, tiersText } = require("../volume
 
 const router = express.Router();
 const json = express.json({ limit: "256kb" });
-// Export bodies carry the chart images (≤ 3 × PNG + JPEG, base64).
-const exportJson = express.json({ limit: "16mb" });
+// Export bodies carry the chart images (collective + one per wilayah, PNG or JPEG, base64).
+const exportJson = express.json({ limit: "48mb" });
 const MB = 1024 * 1024;
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-const MAX_CHARTS = 3;
+const MAX_CHARTS = 16; // collective charts (every chosen measure × line / bar / pie)
+const MAX_WILAYAH_CHARTS = 200; // section "wilayah": one chart per wilayah
+const MAX_WILAYAH_ROWS = 20000; // chart data per wilayah × month
 const MAX_CHART_BYTES = 2 * MB; // one decoded image
 const MAX_CHART_PX = 4000;
 const CHART_CATEGORIES = 12;
@@ -154,7 +159,9 @@ function receiveFile(req, maxBytes, declaredSize) {
 /** Chart images of an export body → [{ title, png, jpeg }] (validated; bad ones refused). */
 function readCharts(list) {
   if (list === undefined || list === null) return [];
-  if (!Array.isArray(list) || list.length > MAX_CHARTS) throw new VolumeError("Invalid chart images.", "VOLUME_CHART_INVALID");
+  if (!Array.isArray(list)) throw new VolumeError("Invalid chart images.", "VOLUME_CHART_INVALID");
+  const wilayahN = list.filter((c) => c && c.section === "wilayah").length;
+  if (wilayahN > MAX_WILAYAH_CHARTS || list.length - wilayahN > MAX_CHARTS) throw new VolumeError("Invalid chart images.", "VOLUME_CHART_INVALID");
   return list.map((c) => {
     const decode = (b64) => {
       if (b64 === undefined || b64 === null || b64 === "") return null;
@@ -171,7 +178,7 @@ function readCharts(list) {
     for (const s of [ps, js].filter(Boolean)) {
       if (!(s.width > 0 && s.height > 0 && s.width <= MAX_CHART_PX && s.height <= MAX_CHART_PX)) throw new VolumeError("Invalid chart images.", "VOLUME_CHART_INVALID");
     }
-    return { title: String((c && c.title) || "").replace(/\s+/g, " ").slice(0, 120), png, jpeg };
+    return { title: String((c && c.title) || "").replace(/\s+/g, " ").slice(0, 120), png, jpeg, section: c && c.section === "wilayah" ? "wilayah" : "collective" };
   });
 }
 
@@ -251,34 +258,43 @@ router.get("/summary", wrap(async (req, res) => {
 }));
 
 /**
- * Chart data for the current selection (same months, wilayah, filters, tiers):
- *   byPeriod   tier buckets per month (line chart)
- *   byCategory tier buckets per value of the first non-period field (bar chart):
- *              the 12 biggest + "other" (the rest, summed)
- *   totals     tier buckets in total (pie chart)
+ * Chart data for the current selection (same months, wilayah, filters, tiers;
+ * metrics = every tier bucket + Jumlah resi + the other chosen measures):
+ *   byPeriod   per month (line chart / bars per month)
+ *   byCategory per value of the first non-period field (bar chart): the 12
+ *              biggest + "other" (the rest, summed; not for the average)
+ *   totals     in total (pie chart)
+ *   byWilayah  every wilayah + Periode chosen: per wilayah × month (the
+ *              per-wilayah charts); byPeriod is then summed from it (one scan)
  */
 router.get("/chart", wrap(async (req, res) => {
   const { tiers } = await tierStore.getTiers();
   const scope = await scopeOf(req);
   const base = normalizeQuery(req.query, scope, tiers);
-  const metrics = [...tierBucketKeys(tiers), "grand_total"];
-  const byPeriodQ = { ...base, groupBy: ["period"], metrics, sort: "period", dir: "asc" };
-  const byPeriod = await store.allRows(byPeriodQ, tiers, 100);
+  const metrics = chartRules.chartMetricsOf(base, tiers);
+  let byPeriod;
+  let totals;
+  let byWilayah = null;
+  if (chartRules.perWilayahCharts(base)) {
+    const read = chartRules.readMetricsOf(metrics);
+    const q = { ...base, groupBy: ["wilayah", "period"], metrics: read, sort: "wilayah", dir: "asc" };
+    const r = await store.allRows(q, tiers, MAX_WILAYAH_ROWS, { flat: true });
+    byWilayah = r.rows;
+    byPeriod = chartRules.sumByPeriod(r.rows, metrics);
+    totals = r.totals;
+  } else {
+    const r = await store.allRows({ ...base, groupBy: ["period"], metrics, sort: "period", dir: "asc" }, tiers, 100);
+    byPeriod = r.rows;
+    totals = r.totals;
+  }
   const dim = base.groupBy.find((g) => g !== "period") || null;
   let byCategory = null;
   if (dim) {
     const q = { ...base, groupBy: [dim], metrics, sort: "grand_total", dir: "desc", page: 1, pageSize: CHART_CATEGORIES };
     const top = await store.summary(q, tiers);
-    const other = {};
-    let otherAny = false;
-    for (const m of metrics) {
-      const sum = top.rows.reduce((s, r) => s + (Number(r[m]) || 0), 0);
-      other[m] = (Number(top.totals[m]) || 0) - sum;
-      if (other[m]) otherAny = true;
-    }
-    byCategory = { dim, rows: top.rows, other: otherAny ? other : null, groups: top.total };
+    byCategory = { dim, rows: top.rows, other: chartRules.otherOf(top.rows, top.totals, metrics), groups: top.total };
   }
-  res.json({ ok: true, tiers: tiers.map(tierView), metrics, byPeriod: byPeriod.rows, byCategory, totals: byPeriod.totals });
+  res.json({ ok: true, tiers: tiers.map(tierView), metrics, byPeriod, byCategory, totals, byWilayah });
 }));
 
 router.get("/values", wrap(async (req, res) => {
@@ -311,7 +327,7 @@ router.post("/export", requirePermission("volume.export"), exportJson, wrap(asyn
     entityType: "volume_export",
     metadata: {
       format,
-      rows: rows.length,
+      rows: leafRows(q, rows).length,
       charts: charts.length,
       chart_titles: charts.map((c) => c.title),
       wilayah: wilayah ? wilayah.name : null,

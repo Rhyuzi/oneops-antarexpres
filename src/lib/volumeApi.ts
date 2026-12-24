@@ -57,7 +57,15 @@ export interface VolumeJob {
   user?: string | null
 }
 export type PivotRow = Record<string, string | number | null>
-export interface PivotResult { rows: PivotRow[]; total: number; totals: PivotRow; page: number; pageSize: number }
+/**
+ * A line of the pivot laid out by the server's group tree (server/volume/tree.js):
+ * a group row (its field value once + the subtotals of its block; null values =
+ * a parent repeated at the top of a page) or a row, indented by level.
+ */
+export type PivotEntry =
+  | { type: 'group'; level: number; dim: string; value: string; values: PivotRow | null; continued: boolean }
+  | { type: 'row'; level: number; row: PivotRow }
+export interface PivotResult { rows: PivotRow[]; entries: PivotEntry[]; total: number; totals: PivotRow; page: number; pageSize: number }
 export interface VolumePreset { id: number; name: string; shared: boolean; owner: string | null; mine: boolean; groupBy: string[]; metrics: string[]; filters: Record<string, string[]> }
 export interface TierState { tiers: Tier[]; isDefault: boolean; updatedAt: string | null; canManage: boolean }
 export interface ChartData {
@@ -66,9 +74,11 @@ export interface ChartData {
   byPeriod: PivotRow[]
   byCategory: null | { dim: string; rows: PivotRow[]; other: PivotRow | null; groups: number }
   totals: PivotRow
+  /** Every wilayah + Periode chosen: rows per wilayah × month (per-wilayah charts), else null. */
+  byWilayah: PivotRow[] | null
 }
 /** A chart rasterized in the browser for the export (base64, no data: prefix). */
-export interface ChartImage { title: string; png?: string; jpeg?: string }
+export interface ChartImage { title: string; png?: string; jpeg?: string; section?: 'collective' | 'wilayah' }
 export type ExportFormat = 'xlsx' | 'pdf' | 'csv'
 
 export async function getVolumeOptions(): Promise<VolumeOptions> {
@@ -98,11 +108,11 @@ export async function getSnapshots(params: { wilayahId?: number | null; periodFr
 }
 export async function getPivot(q: PivotQuery): Promise<PivotResult> {
   const d = (await axios.get('/api/volume/summary', { params: queryParams(q) })).data
-  return { rows: d.rows, total: d.total, totals: d.totals, page: d.page, pageSize: d.pageSize }
+  return { rows: d.rows, entries: d.entries || (d.rows || []).map((row: PivotRow) => ({ type: 'row', level: 0, row })), total: d.total, totals: d.totals, page: d.page, pageSize: d.pageSize }
 }
 export async function getChart(q: PivotQuery): Promise<ChartData> {
   const d = (await axios.get('/api/volume/chart', { params: queryParams(q) })).data
-  return { tiers: d.tiers, metrics: d.metrics, byPeriod: d.byPeriod, byCategory: d.byCategory, totals: d.totals }
+  return { tiers: d.tiers, metrics: d.metrics, byPeriod: d.byPeriod, byCategory: d.byCategory, totals: d.totals, byWilayah: d.byWilayah || null }
 }
 export async function getFieldValues(q: PivotQuery, dim: string, search = ''): Promise<Array<{ value: string; rows: number }>> {
   return (await axios.get('/api/volume/values', { params: { ...queryParams(q), dim, q: search } })).data.values

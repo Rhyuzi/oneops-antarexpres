@@ -282,7 +282,7 @@ async function main() {
     await shot('pivot')
   })
 
-  await test('save the selection as a preset, then export .xlsx: pivot (chosen columns) + Diagram sheet with the 3 chart images', async () => {
+  await test('save the selection as a preset, then export .xlsx: pivot (chosen columns) + Diagram sheet with every collective chart (tiers × 3, each measure × 2)', async () => {
     await type('[data-testid="volume-preset-name"]', 'ZZ E2E preset')
     await ev(`document.querySelector('[data-testid="volume-preset-save"]').click()`)
     await waitFor(`[...document.querySelectorAll('[data-testid="volume-saved-preset"]')].some((p) => p.innerText.includes('ZZ E2E preset'))`, 'saved preset chip')
@@ -296,13 +296,18 @@ async function main() {
     await wb.xlsx.load(readFileSync(join(dl, file)))
     assert(JSON.stringify(wb.worksheets.map((w) => w.name)) === JSON.stringify(['Pivot', 'Breakdown Tier', 'Diagram', 'Info']), wb.worksheets.map((w) => w.name).join(','))
     const head = wb.getWorksheet('Pivot').getRow(1).values.slice(1)
-    assert(JSON.stringify(head) === JSON.stringify(['Tujuan Kota', 'Zona Tujuan', '1-2 KG', '3 KG', '4 KG', '8+ KG', 'Berat tidak valid (<=0 / kosong)', 'Di luar tier', 'Jumlah Resi', 'Total Berat (kg)']), JSON.stringify(head))
-    const row = wb.getWorksheet('Pivot').getRow(2).values.slice(1)
-    assert(JSON.stringify(row) === JSON.stringify(['Kab. Ciamis', 'D', 0, 0, 0, 1, 1, 1, 3, 30]), JSON.stringify(row))
+    // Tujuan Kota → Zona: the group tree (city once with subtotals, its zona below it).
+    assert(JSON.stringify(head) === JSON.stringify(['Tujuan Kota / Zona Tujuan', '1-2 KG', '3 KG', '4 KG', '8+ KG', 'Berat tidak valid (<=0 / kosong)', 'Di luar tier', 'Jumlah Resi', 'Total Berat (kg)']), JSON.stringify(head))
+    const group = wb.getWorksheet('Pivot').getRow(2).values.slice(1)
+    assert(JSON.stringify(group) === JSON.stringify(['Kab. Ciamis', 0, 0, 0, 1, 1, 1, 3, 30]) && wb.getWorksheet('Pivot').getRow(2).font.bold, JSON.stringify(group))
+    const row = wb.getWorksheet('Pivot').getRow(3).values.slice(1)
+    assert(JSON.stringify(row) === JSON.stringify(['D', 0, 0, 0, 1, 1, 1, 3, 30]), JSON.stringify(row))
+    // Tiers (line / bar / pie) + Jumlah resi (line / bar) + Total berat (line / bar).
     const images = wb.getWorksheet('Diagram').getImages()
-    assert(images.length === 3, `chart images: ${images.length}`)
+    assert(images.length === 7, `chart images: ${images.length}`)
     const media = wb.model.media.filter((m) => m.extension === 'png')
-    assert(media.length === 3 && media.every((m) => m.buffer.readUInt32BE(16) === 1920), 'PNG at 2× (1920 px wide)')
+    assert(media.length === 7 && media.every((m) => m.buffer.readUInt32BE(16) === 1920), 'PNG at 2× (1920 px wide)')
+    assert(!wb.getWorksheet('Diagram per Wilayah'), 'one wilayah: no per-wilayah sheet')
   })
 
   await test('export .pdf: report with the chart images (JPEG) and the table', async () => {
@@ -312,7 +317,7 @@ async function main() {
     assert(/^AXCore-Volume-ZZE2EVolume-2026-11\.pdf$/.test(file), `download: ${file}`)
     const pdf = readFileSync(join(dl, file)).toString('latin1')
     assert(pdf.startsWith('%PDF-1.4') && pdf.trimEnd().endsWith('%%EOF'), 'pdf file')
-    assert((pdf.match(/\/Subtype \/Image/g) || []).length === 3 && /\/Filter \/DCTDecode/.test(pdf), 'three JPEG charts')
+    assert((pdf.match(/\/Subtype \/Image/g) || []).length === 7 && /\/Filter \/DCTDecode/.test(pdf), 'seven JPEG charts (every collective chart)')
   })
 
   await test('Kelompokkan per Wilayah + Periode: chips numbered 1. Wilayah 2. Periode; pivot = wilayah group row, months below (no repeated wilayah)', async () => {
@@ -326,12 +331,62 @@ async function main() {
     await shot('group-order')
     await apply()
     await waitFor(`document.querySelectorAll('[data-testid="volume-pivot-group"]').length === 1`, 'one wilayah group row')
-    assert((await ev(`document.querySelector('[data-testid="volume-pivot-group"]').innerText.trim()`)) === W, 'group row = the wilayah')
+    const group = await ev(`[...document.querySelector('[data-testid="volume-pivot-group"]').cells].map((c) => c.innerText.trim())`)
+    const footer = await ev(`[...document.querySelector('[data-testid="volume-pivot-total"]').cells].map((c) => c.innerText.trim())`)
+    assert(group[0] === W && group.slice(2).join('|') === footer.slice(2).join('|'), `group row = the wilayah once + its subtotals: ${group} / ${footer}`)
     assert(!(await ev(`!!document.querySelector('[data-testid="volume-pivot"] th[data-col="wilayah"]')`)), 'no wilayah column')
     assert((await ev(`document.querySelector('[data-testid="volume-pivot"] th[data-col="period"]').innerText`)).toLowerCase().startsWith('wilayah / periode'), 'header')
     const cells = await ev(`[...document.querySelector('[data-testid="volume-pivot-row"]').cells].map((c) => c.innerText.trim())`)
     assert(cells[0] === '2026-11' && cells[1] === 'November' && !cells.includes(W), `child row: ${cells}`)
     await shot('pivot-grouped')
+  })
+
+  await test('Semua wilayah + Periode: collective chart + one chart per wilayah (paged); chart metric switch without a request; .xlsx Diagram + Diagram per Wilayah', async () => {
+    const before = calcRequests.length
+    await choose('[data-testid="volume-wilayah"]', 'Semua wilayah')
+    await noCalcSince(before, 'wilayah in the draft')
+    await waitFor(`!document.querySelector('[data-testid="volume-apply"]').disabled`, 'Terapkan enabled')
+    await ev(`document.querySelector('[data-testid="volume-apply"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="volume-chart-loading"]')?.innerText.includes('Tunggu sebentar')`, 'loading overlay', 5000)
+    await waitFor(`!document.querySelector('[data-testid="volume-chart-loading"],[data-testid="volume-pivot-loading"]')`, 'every wilayah calculated', 180000)
+    await waitFor(`document.querySelectorAll('[data-testid="volume-chart-wilayah-item"]').length >= 1`, 'per-wilayah charts')
+    assert(await ev(`!!document.querySelector('[data-testid="volume-chart-collective"]')`), 'collective badge on the main chart')
+    const opts = await ev(`[...document.querySelector('[data-testid="volume-chart-metric"]').options].map((o) => o.value)`)
+    assert(JSON.stringify(opts) === JSON.stringify(['tiers', 'grand_total']), `chart metrics follow the applied metrics: ${opts}`)
+    const groups = await ev(`document.querySelectorAll('[data-testid="volume-pivot-group"]').length`)
+    const wilayahN = await ev(`document.querySelectorAll('[data-testid="volume-chart-wilayah-item"]').length`)
+    assert(groups >= 2 && wilayahN === Math.min(6, groups), `one chart per wilayah group (page of 6): ${wilayahN} / ${groups}`)
+    // Tiers: stacked bars per month (one segment per tier, legend).
+    assert(await ev(`[...document.querySelectorAll('[data-testid="volume-chart-wilayah-item"] svg')].every((s) => s.querySelectorAll('[data-tip]').length >= 2)`), 'stacked segments with hover text')
+    if (groups > 6) {
+      assert(/Wilayah 1–6 dari/.test(await ev(`document.querySelector('[data-testid="volume-chart-wilayah-page"]').innerText`)), 'pager')
+      await ev(`document.querySelector('[data-testid="volume-chart-wilayah-next"]').click()`)
+    }
+    await waitFor(`!![...document.querySelectorAll('[data-testid="volume-chart-wilayah-item"]')].find((x) => x.dataset.wilayah === ${JSON.stringify(W)})`, 'the e2e wilayah has its own chart')
+    await shot('chart-wilayah')
+    // Chart metric: Jumlah resi → line / bar only, titles follow; no request (the data has every chosen measure).
+    const n = calcRequests.length
+    await ev(`(() => { const s = document.querySelector('[data-testid="volume-chart-metric"]'); s.value = 'grand_total'; s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await waitFor(`document.querySelectorAll('[data-chart-tab]').length === 2 && !document.querySelector('[data-chart-tab="pie"]')`, 'measure: line / bar only')
+    await ev(`document.querySelector('[data-chart-tab="bar"]').click()`)
+    await waitFor(`/^Jumlah resi per Wilayah$/i.test(document.querySelector('[data-testid="volume-chart-title"]')?.innerText || '')`, 'bar: Jumlah resi per wilayah (collective comparison)')
+    await ev(`document.querySelector('[data-chart-tab="line"]').click()`)
+    await waitFor(`/^Jumlah resi per bulan$/i.test(document.querySelector('[data-testid="volume-chart-title"]')?.innerText || '') && document.querySelectorAll('[data-testid="volume-chart"] svg polyline').length <= 1`, 'line: one measure, one panel')
+    assert(await ev(`[...document.querySelectorAll('[data-testid="volume-chart-wilayah-item"]')].every((x) => /Jumlah Resi per bulan/i.test(x.querySelector('svg')?.getAttribute('aria-label') || ''))`), 'per-wilayah charts follow the metric')
+    await noCalcSince(n, 'chart metric')
+    await ev(`document.querySelector('[data-testid="volume-export-xlsx"]').click()`)
+    let file = ''
+    for (let i = 0; i < 1200 && !file; i++) { file = readdirSync(dl).find((x) => x.endsWith('.xlsx') && x.includes('Semua') && !x.endsWith('.crdownload')) || ''; if (!file) await sleep(100) }
+    assert(file, 'xlsx downloaded')
+    await sleep(300)
+    const ExcelJS = require('exceljs')
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(readFileSync(join(dl, file)))
+    assert(JSON.stringify(wb.worksheets.map((w) => w.name)) === JSON.stringify(['Pivot', 'Breakdown Tier', 'Diagram', 'Diagram per Wilayah', 'Info']), wb.worksheets.map((w) => w.name).join(','))
+    assert(wb.getWorksheet('Diagram').getImages().length === 5, 'collective: tiers line / bar / pie + Jumlah resi line / bar')
+    assert(wb.getWorksheet('Diagram per Wilayah').getImages().length === groups, `one image per wilayah: ${wb.getWorksheet('Diagram per Wilayah').getImages().length}`)
+    const p = wb.getWorksheet('Pivot')
+    assert(p.getRow(1).getCell(1).value === 'Wilayah / Periode' && p.getRow(2).font.bold && p.getRow(3).getCell(1).value === '2026-11' && p.getRow(3).getCell(2).value === 'November', 'pivot sheet: same group tree as the page')
   })
 
   await test('no raw rows in any /api/volume response (no resi, sender or recipient)', async () => {
