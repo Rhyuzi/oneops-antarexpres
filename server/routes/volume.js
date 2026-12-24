@@ -47,7 +47,7 @@ const chartRules = require("../volume/chart");
 const { jpegInfo } = require("../volume/pdf");
 const dwSource = require("../dataWarriorSource");
 const { VolumeError, normalizeQuery, metricCatalog, tierBucketKeys, defaultMetrics } = require("../volume/query");
-const { DIMENSIONS, BUILTIN_PRESETS, MAX_TIERS, tiersText } = require("../volume/rules");
+const { DIMENSIONS, BUILTIN_PRESETS, MAX_TIERS, tiersText, normalizeCharts } = require("../volume/rules");
 
 const router = express.Router();
 const json = express.json({ limit: "256kb" });
@@ -55,9 +55,11 @@ const json = express.json({ limit: "256kb" });
 const exportJson = express.json({ limit: "48mb" });
 const MB = 1024 * 1024;
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-const MAX_CHARTS = 16; // collective charts (every chosen measure × line / bar / pie)
+const MAX_CHARTS = 40; // collective charts (every shown chart type × chosen measure)
 const MAX_WILAYAH_CHARTS = 200; // section "wilayah": one chart per wilayah
 const MAX_WILAYAH_ROWS = 20000; // chart data per wilayah × month
+const MAX_CROSS_ROWS = 5000; // field 1 × field 2 combinations (stacked chart)
+const MAX_BERAT_ROWS = 20000; // distinct Berat values (binned for the histogram)
 const MAX_CHART_BYTES = 2 * MB; // one decoded image
 const MAX_CHART_PX = 4000;
 const CHART_CATEGORIES = 12;
@@ -178,7 +180,8 @@ function readCharts(list) {
     for (const s of [ps, js].filter(Boolean)) {
       if (!(s.width > 0 && s.height > 0 && s.width <= MAX_CHART_PX && s.height <= MAX_CHART_PX)) throw new VolumeError("Invalid chart images.", "VOLUME_CHART_INVALID");
     }
-    return { title: String((c && c.title) || "").replace(/\s+/g, " ").slice(0, 120), png, jpeg, section: c && c.section === "wilayah" ? "wilayah" : "collective" };
+    const group = String((c && c.group) || "").replace(/\s+/g, " ").slice(0, 60);
+    return { title: String((c && c.title) || "").replace(/\s+/g, " ").slice(0, 120), png, jpeg, section: c && c.section === "wilayah" ? "wilayah" : "collective", group };
   });
 }
 
@@ -266,6 +269,8 @@ router.get("/summary", wrap(async (req, res) => {
  *   totals     in total (pie chart)
  *   byWilayah  every wilayah + Periode chosen: per wilayah × month (the
  *              per-wilayah charts); byPeriod is then summed from it (one scan)
+ *   byCross    two fields other than Periode / Berat: per field 1 × field 2 (stacked chart)
+ *   byBerat    Berat chosen: resi per 1 kg bucket (histogram)
  */
 router.get("/chart", wrap(async (req, res) => {
   const { tiers } = await tierStore.getTiers();
@@ -287,14 +292,31 @@ router.get("/chart", wrap(async (req, res) => {
     byPeriod = r.rows;
     totals = r.totals;
   }
-  const dim = base.groupBy.find((g) => g !== "period") || null;
+  const dim = chartRules.categoryDim(base);
   let byCategory = null;
   if (dim) {
     const q = { ...base, groupBy: [dim], metrics, sort: "grand_total", dir: "desc", page: 1, pageSize: CHART_CATEGORIES };
     const top = await store.summary(q, tiers);
     byCategory = { dim, rows: top.rows, other: chartRules.otherOf(top.rows, top.totals, metrics), groups: top.total };
   }
-  res.json({ ok: true, tiers: tiers.map(tierView), metrics, byPeriod, byCategory, totals, byWilayah });
+  // Field 1 × field 2 (stacked: Zona × Status SLA) and the Berat histogram.
+  let byCross = null;
+  const cross = chartRules.crossDims(base);
+  if (cross) {
+    const q = { ...base, groupBy: cross, metrics, sort: "grand_total", dir: "desc" };
+    try {
+      byCross = { dims: cross, rows: (await store.allRows(q, tiers, MAX_CROSS_ROWS, { flat: true })).rows, tooMany: false };
+    } catch (err) {
+      if (err.code !== "VOLUME_EXPORT_TOO_MANY") throw err;
+      byCross = { dims: cross, rows: [], tooMany: true };
+    }
+  }
+  let byBerat = null;
+  if (base.groupBy.includes("berat")) {
+    const q = { ...base, groupBy: ["berat"], metrics: ["grand_total"], sort: "berat", dir: "asc" };
+    byBerat = chartRules.beratBins((await store.allRows(q, tiers, MAX_BERAT_ROWS, { flat: true })).rows);
+  }
+  res.json({ ok: true, tiers: tiers.map(tierView), metrics, byPeriod, byCategory, totals, byWilayah, byCross, byBerat });
 }));
 
 router.get("/values", wrap(async (req, res) => {
@@ -443,8 +465,8 @@ router.post("/presets", json, wrap(async (req, res) => {
   // All tier buckets chosen → saved as "tiers" so the preset follows later tier changes.
   const buckets = tierBucketKeys(tiers);
   const metrics = buckets.every((k) => q.metrics.includes(k)) ? ["tiers", ...q.metrics.filter((k) => !buckets.includes(k))] : q.metrics;
-  const preset = await store.savePreset(req.user.id, { name, groupBy: q.groupBy, metrics, filters: q.filters, shared: Boolean(b.shared) });
-  await logAudit({ req, action: "volume.preset_saved", entityType: "volume_preset", entityId: preset.id, metadata: { name, group_by: q.groupBy, metrics, shared: preset.shared } });
+  const preset = await store.savePreset(req.user.id, { name, groupBy: q.groupBy, metrics, filters: q.filters, charts: normalizeCharts(b.charts), shared: Boolean(b.shared) });
+  await logAudit({ req, action: "volume.preset_saved", entityType: "volume_preset", entityId: preset.id, metadata: { name, group_by: q.groupBy, metrics, charts: preset.charts, shared: preset.shared } });
   res.json({ ok: true, preset });
 }));
 

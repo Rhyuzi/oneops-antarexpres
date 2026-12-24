@@ -74,42 +74,153 @@ export const treeGrouped = (list: string[]): boolean => list.length >= 2
 // (server/volume/chart.js reads the matching data).
 // ---------------------------------------------------------------------------
 
-export type ChartKind = 'line' | 'bar' | 'pie'
 /** "tiers" = the weight tier charts; else one measure. */
 export type ChartMetric = 'tiers' | 'grand_total' | 'sum_berat' | 'avg_berat' | 'sum_berat_volume' | 'sum_total_biaya'
 export const CHART_MEASURES: ChartMetric[] = ['grand_total', 'sum_berat', 'avg_berat', 'sum_berat_volume', 'sum_total_biaya']
 const isBucket = (k: string): boolean => k.startsWith('tier:') || k === INVALID_TIER || k === UNMATCHED_TIER
+/** Measures that add up (a share / "Lainnya" / % share means something); the average does not. */
+export const isAdditive = (m: ChartMetric): boolean => m !== 'avg_berat'
+
+/**
+ * Chart types (same list as server/volume/rules.js CHART_TYPES), in display order:
+ *   trend line per month (+ average anchor) · compare one line per wilayah (normal / % share)
+ *   bar · donut (share; < 3 % folded) · combo bars + line (two panels, one X axis)
+ *   topn horizontal Top-N · mix 100 % tier mix · cross field 1 × field 2 stacked
+ *   histogram Berat buckets · wilayah one chart per wilayah
+ */
+export type ChartType = 'trend' | 'compare' | 'bar' | 'donut' | 'combo' | 'topn' | 'mix' | 'cross' | 'histogram' | 'wilayah'
+export const CHART_TYPES: ChartType[] = ['trend', 'compare', 'bar', 'donut', 'combo', 'topn', 'mix', 'cross', 'histogram', 'wilayah']
+/** Many-valued fields: their Top-N (horizontal bars) is the relevant view. */
+export const HIGH_CARDINALITY = ['tujuan_kecamatan', 'gerai_manifest', 'gerai_terakhir', 'zona', 'partner', 'tujuan_kota', 'asal_kota', 'last_status', 'final_status', 'layanan']
 
 /** Per-wilayah charts? Every wilayah in scope + Periode chosen (same rule as the server). */
 export const perWilayahCharts = (cfg: { wilayahId: number | null; groupBy: string[] }): boolean => !cfg.wilayahId && cfg.groupBy.includes('period')
+/** Field of the bar / Top-N / donut categories (first field other than Periode and Berat; same as the server). */
+export const categoryDim = (groupBy: string[]): string | null => groupBy.find((g) => g !== 'period' && g !== 'berat') || null
+/** The two fields of the stacked field 1 × field 2 chart (same as the server). */
+export function crossDims(groupBy: string[]): string[] | null {
+  const dims = groupBy.filter((g) => g !== 'period' && g !== 'berat')
+  return dims.length >= 2 ? dims.slice(0, 2) : null
+}
 
-export interface ChartPlan {
-  /** Chart metrics in order: the tiers (when a tier column is chosen), then the chosen measures. */
+/** Why a chart type is not available for the selection (an i18n key shown to the user). */
+export type ChartReason =
+  | 'volume.chartNeedPeriod'
+  | 'volume.chartNeedAllWilayah'
+  | 'volume.chartNeedField'
+  | 'volume.chartNeedTiers'
+  | 'volume.chartNeedComboMetric'
+  | 'volume.chartNeedTwoFields'
+  | 'volume.chartNeedBerat'
+  | 'volume.chartNeedShareMetric'
+
+export interface ChartMatrix {
+  /** Chart metrics: the tiers (when a tier column is chosen), then the chosen measures. */
   metrics: ChartMetric[]
-  /** Chart types of each metric: tiers line / bar / pie; a measure line / bar (a share of an average means nothing). */
-  kinds: Record<string, ChartKind[]>
-  /** Charts per wilayah as well (and the collective one over every wilayah). */
+  /** null = available, else why not. */
+  available: Record<ChartType, ChartReason | null>
+  /** Chosen AND available, in display order. */
+  visible: ChartType[]
+  /** Chosen but not available for this selection (shown as a note with the reason). */
+  hidden: Array<{ type: ChartType; reason: ChartReason }>
   perWilayah: boolean
-}
-export function chartPlan(cfg: { wilayahId: number | null; groupBy: string[]; metrics: string[] }): ChartPlan {
-  const metrics: ChartMetric[] = [...(cfg.metrics.some(isBucket) ? (['tiers'] as ChartMetric[]) : []), ...CHART_MEASURES.filter((m) => cfg.metrics.includes(m))]
-  if (!metrics.length) metrics.push('grand_total')
-  const kinds: Record<string, ChartKind[]> = {}
-  for (const m of metrics) kinds[m] = m === 'tiers' ? ['line', 'bar', 'pie'] : ['line', 'bar']
-  return { metrics, kinds, perWilayah: perWilayahCharts(cfg) }
+  categoryDim: string | null
+  crossDims: string[] | null
+  /** Metric variants a chart type is drawn for (the export draws each; the page the one on screen). */
+  variants: Record<ChartType, ChartMetric[]>
+  /** Combo measures: bars (count / volume weight), line (average weight / charge); null without a line measure. */
+  combo: { bar: ChartMetric[]; line: ChartMetric[] } | null
 }
 
-export interface ExportChart { section: 'collective' | 'wilayah'; metric: ChartMetric; kind: ChartKind; wilayah?: string }
 /**
- * Charts of an export: every collective chart of the plan (metric × type) and,
- * for .xlsx with per-wilayah charts, one chart per wilayah of the metric on
- * screen (bars per month; tiers stacked).
+ * The chart matrix of a selection (applied preset / fields / metrics / chosen charts).
+ * With every tier column off there are no tier charts: the tier mix is not
+ * available and the other charts use the chosen measures.
  */
-export function exportChartList(plan: ChartPlan, activeMetric: ChartMetric, wilayahNames: string[], format: 'xlsx' | 'pdf' | 'csv'): ExportChart[] {
+export function chartMatrix(cfg: { wilayahId: number | null; groupBy: string[]; metrics: string[]; charts?: ChartType[] }): ChartMatrix {
+  const tiers = cfg.metrics.some(isBucket)
+  const measures = CHART_MEASURES.filter((m) => cfg.metrics.includes(m))
+  const metrics: ChartMetric[] = [...(tiers ? (['tiers'] as ChartMetric[]) : []), ...measures]
+  if (!metrics.length) metrics.push('grand_total')
+  const per = perWilayahCharts(cfg)
+  const cat = categoryDim(cfg.groupBy)
+  const cross = crossDims(cfg.groupBy)
+  const hasPeriod = cfg.groupBy.includes('period')
+  const donutable = metrics.filter((m) => m === 'tiers' || (isAdditive(m) && Boolean(cat)))
+  const comboBars = (['grand_total', 'sum_berat_volume'] as ChartMetric[]).filter((m) => m === 'grand_total' || measures.includes(m))
+  const comboLines = (['avg_berat', 'sum_total_biaya'] as ChartMetric[]).filter((m) => measures.includes(m))
+  const available: Record<ChartType, ChartReason | null> = {
+    trend: hasPeriod ? null : 'volume.chartNeedPeriod',
+    compare: per ? null : 'volume.chartNeedAllWilayah',
+    bar: null,
+    donut: donutable.length ? null : 'volume.chartNeedShareMetric',
+    combo: comboLines.length ? null : 'volume.chartNeedComboMetric',
+    topn: cat ? null : 'volume.chartNeedField',
+    mix: tiers ? null : 'volume.chartNeedTiers',
+    cross: cross ? null : 'volume.chartNeedTwoFields',
+    histogram: cfg.groupBy.includes('berat') ? null : 'volume.chartNeedBerat',
+    wilayah: per ? null : 'volume.chartNeedAllWilayah',
+  }
+  const chosen = cfg.charts ? CHART_TYPES.filter((t) => (cfg.charts as ChartType[]).includes(t)) : [...CHART_TYPES]
+  const additive = metrics.filter(isAdditive)
+  return {
+    metrics,
+    available,
+    visible: chosen.filter((t) => !available[t]),
+    hidden: chosen.filter((t) => available[t]).map((type) => ({ type, reason: available[type] as ChartReason })),
+    perWilayah: per,
+    categoryDim: cat,
+    crossDims: cross,
+    variants: {
+      trend: metrics,
+      bar: metrics,
+      topn: metrics,
+      donut: donutable,
+      compare: (additive.length ? additive : (['grand_total'] as ChartMetric[])).map((m): ChartMetric => (m === 'tiers' ? 'grand_total' : m)).filter((m, i, a) => a.indexOf(m) === i),
+      combo: comboBars,
+      mix: ['tiers'],
+      cross: [additive.find((m) => m !== 'tiers') || 'grand_total'],
+      histogram: ['grand_total'],
+      wilayah: metrics,
+    },
+    combo: comboLines.length ? { bar: comboBars, line: comboLines } : null,
+  }
+}
+
+/** The variant of a chart type for the metric on screen (its first variant when the metric does not apply). */
+export function variantFor(m: ChartMatrix, type: ChartType, active: ChartMetric): ChartMetric {
+  const v = m.variants[type]
+  if (v.includes(active)) return active
+  if (type === 'compare' && active === 'tiers' && v.includes('grand_total')) return 'grand_total'
+  return v[0] || 'grand_total'
+}
+
+/** Sheet group of a collective chart in the export (heading in the "Diagram" sheet). */
+export type ChartGroup = 'collective' | 'compare' | 'combo' | 'topn'
+export const groupOfChart = (t: ChartType): ChartGroup => (t === 'compare' ? 'compare' : t === 'combo' ? 'combo' : t === 'topn' ? 'topn' : 'collective')
+
+export interface ExportChart { section: 'collective' | 'wilayah'; type: ChartType; metric: ChartMetric; group: ChartGroup | 'wilayah'; wilayah?: string }
+/**
+ * Charts of an export, as shown (visible types only): the collective charts
+ * (multi-metric types once per metric), then comparing wilayah, combo and
+ * Top-N; for .xlsx one chart per wilayah (metric on screen) when shown.
+ */
+export function exportChartList(m: ChartMatrix, active: ChartMetric, wilayahNames: string[], format: 'xlsx' | 'pdf' | 'csv'): ExportChart[] {
   if (format === 'csv') return []
-  const out: ExportChart[] = plan.metrics.flatMap((metric) => plan.kinds[metric].map((kind) => ({ section: 'collective' as const, metric, kind })))
-  const metric = plan.metrics.includes(activeMetric) ? activeMetric : plan.metrics[0]
-  if (format === 'xlsx' && plan.perWilayah) for (const wilayah of wilayahNames) out.push({ section: 'wilayah', metric, kind: 'bar', wilayah })
+  const multi: ChartType[] = ['trend', 'bar', 'donut', 'topn']
+  const order: ChartGroup[] = ['collective', 'compare', 'combo', 'topn']
+  const out: ExportChart[] = []
+  for (const g of order) {
+    for (const type of m.visible) {
+      if (type === 'wilayah' || groupOfChart(type) !== g) continue
+      const metrics = multi.includes(type) ? m.variants[type] : type === 'combo' ? [variantFor(m, 'combo', active)] : [variantFor(m, type, active)]
+      for (const metric of metrics) out.push({ section: 'collective', type, metric, group: g })
+    }
+  }
+  if (format === 'xlsx' && m.visible.includes('wilayah')) {
+    const metric = variantFor(m, 'wilayah', active)
+    for (const wilayah of wilayahNames) out.push({ section: 'wilayah', type: 'wilayah', metric, group: 'wilayah', wilayah })
+  }
   return out
 }
 

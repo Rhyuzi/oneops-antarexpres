@@ -75,4 +75,36 @@ function otherOf(top, totals, metrics) {
   return any ? other : null;
 }
 
-module.exports = { perWilayahCharts, chartMetricsOf, readMetricsOf, sumByPeriod, otherOf };
+/** Field of the bar / Top-N / donut categories: the first field other than Periode and Berat (Berat has the histogram). */
+const categoryDim = (q) => (q.groupBy || []).find((g) => g !== "period" && g !== "berat") || null;
+/** The two fields of the stacked field 1 × field 2 chart, or null. */
+function crossDims(q) {
+  const dims = (q.groupBy || []).filter((g) => g !== "period" && g !== "berat");
+  return dims.length >= 2 ? dims.slice(0, 2) : null;
+}
+
+/**
+ * Berat rows (one per distinct weight) → 1 kg buckets: "0–1" … up to 30 kg,
+ * then "> 30"; invalid weight separate. [{ key, from, to, grand_total }]
+ */
+function beratBins(rows) {
+  const MAX = 30;
+  const bins = new Map();
+  let invalid = 0;
+  for (const r of rows || []) {
+    const n = Number(r.grand_total) || 0;
+    if (r.berat === "" || r.berat === null || r.berat === undefined) {
+      invalid += n;
+      continue;
+    }
+    const b = Number(r.berat);
+    const k = b > MAX ? MAX + 1 : Math.max(1, Math.ceil(b)); // (k-1, k] kg
+    bins.set(k, (bins.get(k) || 0) + n);
+  }
+  const keys = [...bins.keys()].sort((a, b) => a - b);
+  const out = [];
+  if (keys.length) for (let k = keys[0]; k <= keys[keys.length - 1]; k++) out.push({ key: k > MAX ? `>${MAX}` : String(k), from: k > MAX ? MAX : k - 1, to: k > MAX ? null : k, grand_total: bins.get(k) || 0 });
+  return { bins: out, invalid };
+}
+
+module.exports = { perWilayahCharts, chartMetricsOf, readMetricsOf, sumByPeriod, otherOf, categoryDim, crossDims, beratBins };

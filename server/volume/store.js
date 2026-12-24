@@ -13,7 +13,7 @@
  */
 
 const { pool, query } = require("../db");
-const { DIMENSION_KEYS, MEASURES } = require("./rules");
+const { DIMENSION_KEYS, MEASURES, normalizeCharts } = require("./rules");
 const { VolumeError, buildSummarySql, buildValuesSql, numericRow, metricCatalog, tierBucketKeys } = require("./query");
 const { leafRows, pivotEntries } = require("./tree");
 
@@ -210,6 +210,8 @@ function presetOut(r, userId) {
     groupBy: Array.isArray(cfg.groupBy) ? cfg.groupBy : [],
     metrics: Array.isArray(cfg.metrics) ? cfg.metrics : [],
     filters: cfg.filters && typeof cfg.filters === "object" ? cfg.filters : {},
+    // Older presets (saved before chart visibility) show every chart.
+    charts: normalizeCharts(cfg.charts),
   };
 }
 
@@ -225,11 +227,11 @@ async function listPresets(userId) {
   return rows.map((r) => presetOut(r, userId));
 }
 
-async function savePreset(userId, { name, groupBy, metrics, filters, shared }) {
+async function savePreset(userId, { name, groupBy, metrics, filters, charts, shared }) {
   await query(
     `INSERT INTO volume_presets (user_id, name, config, shared) VALUES (?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE config = VALUES(config), shared = VALUES(shared)`,
-    [userId, name, JSON.stringify({ groupBy, metrics, filters }), shared ? 1 : 0]
+    [userId, name, JSON.stringify({ groupBy, metrics, filters, charts: normalizeCharts(charts) }), shared ? 1 : 0]
   );
   const [r] = await query(
     "SELECT p.id, p.user_id, p.name, p.config, p.shared, u.username FROM volume_presets p LEFT JOIN users u ON u.id = p.user_id WHERE p.user_id = ? AND p.name = ?",

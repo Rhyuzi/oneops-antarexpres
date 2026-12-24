@@ -260,6 +260,21 @@ async function main() {
       assert.strictEqual(r.json.byCategory.dim, "wilayah", "bars: one per wilayah");
     });
 
+    await test("chart data: field 1 × field 2 (Zona × Status SLA) and the Berat histogram (1 kg buckets + invalid)", async () => {
+      let r = await request("GET", `/api/volume/chart?${qs({ periodFrom: "2026-11", wilayahId: wId, groupBy: "zona,status_sla", metrics: "grand_total" })}`);
+      assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+      assert.deepStrictEqual(r.json.byCross.dims, ["zona", "status_sla"]);
+      assert.strictEqual(r.json.byCross.rows.reduce((a, x) => a + x.grand_total, 0), 4, "every November resi in the cross table");
+      assert.strictEqual(r.json.byCategory.dim, "zona");
+      assert.strictEqual(r.json.byBerat, null);
+      r = await request("GET", `/api/volume/chart?${qs({ periodFrom: "2026-11", wilayahId: wId, groupBy: "berat", metrics: "grand_total" })}`);
+      // November: 2 kg, 7 kg, 30 kg and one invalid (0) weight.
+      assert.deepStrictEqual([r.json.byBerat.invalid, r.json.byBerat.bins.filter((b) => b.grand_total).map((b) => [b.key, b.grand_total])], [1, [["2", 1], ["7", 1], ["30", 1]]]);
+      assert.strictEqual(r.json.byBerat.bins.length, 29, "every 1 kg bucket from 1–2 to 29–30 (no gaps)");
+      assert.strictEqual(r.json.byCategory, null, "Berat: the histogram, no category bars");
+      assert.strictEqual(r.json.byCross, null);
+    });
+
     await test("pivot group tree (≥ 2 fields, WITH ROLLUP): group rows once with subtotals (average exact), rows below; a page starting mid-block repeats its parent", async () => {
       const q = { periodFrom: "2026-11", periodTo: "2026-12", wilayahId: wId, groupBy: "period,tujuan_kota", metrics: "grand_total,avg_berat" };
       let r = await summary(q);
@@ -384,9 +399,11 @@ async function main() {
     });
 
     await test("presets: every tier chosen → saved as \"tiers\" (follows later tier changes); unknown fields refused; delete; audited", async () => {
-      let r = await request("POST", "/api/volume/presets", { json: { name: `ZZ ${stamp} gerai`, groupBy: ["gerai_manifest"], metrics: ["sum_berat", "grand_total"], filters: { zona: ["C"] }, shared: true } });
+      let r = await request("POST", "/api/volume/presets", { json: { name: `ZZ ${stamp} gerai`, groupBy: ["gerai_manifest"], metrics: ["sum_berat", "grand_total"], filters: { zona: ["C"] }, charts: ["combo", "topn", "nope"], shared: true } });
       assert.strictEqual(r.status, 200, JSON.stringify(r.json));
       assert.deepStrictEqual([r.json.preset.groupBy, r.json.preset.metrics, r.json.preset.filters, r.json.preset.shared], [["gerai_manifest"], ["grand_total", "sum_berat"], { zona: ["C"] }, true]);
+      assert.deepStrictEqual(r.json.preset.charts, ["combo", "topn"], "the shown charts travel with the preset (unknown types dropped)");
+      assert.deepStrictEqual((await lastAudit("volume.preset_saved")).details.charts, ["combo", "topn"]);
       const id = r.json.preset.id;
       r = await request("POST", "/api/volume/presets", { json: { name: `ZZ ${stamp} tiers`, groupBy: ["period"], metrics: ["tier:1-2", "tier:3", "tier:4", "tier:8+", "t_invalid", "t_unmatched", "grand_total"] } });
       assert.deepStrictEqual(r.json.preset.metrics, ["tiers", "grand_total"]);
@@ -458,8 +475,8 @@ async function main() {
       const q = { periodFrom: "2026-11", wilayahId: wId, groupBy: ["period"], format: "xlsx" };
       let r = await request("POST", "/api/volume/export", { json: { ...q, charts: [{ title: "x", png: Buffer.from("<svg onload=alert(1)>").toString("base64") }] } });
       assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"]);
-      r = await request("POST", "/api/volume/export", { json: { ...q, charts: Array.from({ length: 17 }, () => ({ title: "x", png: pngOf(10, 10).toString("base64") })) } });
-      assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"], "> 16 collective charts");
+      r = await request("POST", "/api/volume/export", { json: { ...q, charts: Array.from({ length: 41 }, () => ({ title: "x", png: pngOf(10, 10).toString("base64") })) } });
+      assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"], "> 40 collective charts");
       r = await request("POST", "/api/volume/export", { json: { ...q, charts: Array.from({ length: 201 }, () => ({ title: "x", section: "wilayah", png: pngOf(10, 10).toString("base64") })) } });
       assert.deepStrictEqual([r.status, r.json.code], [400, "VOLUME_CHART_INVALID"], "> 200 per-wilayah charts");
       r = await request("POST", "/api/volume/export", { json: { ...q, charts: [{ title: "Total", png: pngOf(20, 10).toString("base64") }, ...[1, 2, 3].map((i) => ({ title: `W${i}`, section: "wilayah", png: pngOf(20, 10).toString("base64") }))] } });

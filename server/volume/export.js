@@ -149,7 +149,7 @@ const GROUP_FILL = ["FFDCE6F5", "FFE8EEF8", "FFF2F5FB"];
 /**
  * .xlsx Buffer: Pivot + Breakdown Tier + Diagram (collective) + Diagram per
  * Wilayah (chart PNGs at their aspect ratio) + Info.
- * charts: [{ title, png: Buffer, section?: "collective" | "wilayah" }]
+ * charts: [{ title, png: Buffer, section?: "collective" | "wilayah", group?: heading of its block }]
  */
 async function buildXlsx(q, rows, totals, { lang, user, wilayahName, tiers = [], charts = [], generatedAt, breakdown = null } = {}) {
   const ExcelJS = require("exceljs");
@@ -221,7 +221,16 @@ function addChartSheet(wb, name, charts, { perRow, maxW }) {
   const span = Math.ceil((maxW + 24) / COL_PX); // columns one chart (+ gap) takes
   for (let c = 2; c <= 1 + span * perRow; c++) cs.getColumn(c).width = COL_PX / 7; // ≈ COL_PX px
   let row = 1;
+  let group = null;
   for (let i = 0; i < charts.length; i += perRow) {
+    // A section heading when the chart group changes (Kolektif, Perbandingan wilayah, Combo, Top-N …).
+    const g = charts[i].group || "";
+    if (perRow === 1 && g && g !== group) {
+      cs.getCell(row, 2).value = g;
+      cs.getCell(row, 2).font = { bold: true, size: 14, color: { argb: "FF1B64BE" } };
+      row += 2;
+    }
+    group = g;
     const line = charts.slice(i, i + perRow).map((c) => {
       const w = Math.min(maxW, c.size.width);
       return { ...c, w, h: Math.round((w * c.size.height) / c.size.width) };

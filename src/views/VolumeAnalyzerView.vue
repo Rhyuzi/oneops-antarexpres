@@ -26,9 +26,7 @@ import {
   Download,
   Filter,
   Layers,
-  LineChart,
   Lock,
-  PieChart,
   Plus,
   RefreshCw,
   Save,
@@ -63,11 +61,14 @@ import {
   uploadProblem,
   validateTiers,
   treeGrouped,
-  chartPlan,
+  chartMatrix,
   exportChartList,
+  variantFor,
+  isAdditive,
+  CHART_TYPES,
   MAX_GROUP_BY,
-  type ChartKind,
   type ChartMetric,
+  type ChartType,
   type DateBasis,
   type PivotQuery,
   type Tier,
@@ -104,8 +105,17 @@ import {
   barChartSvg,
   categoryBars,
   chartSeries,
+  comboChartSvg,
+  foldSmall,
+  hbarChartSvg,
   lineChartSvg,
   measureSeries,
+  multiLineChartSvg,
+  shareSeries,
+  BAR_COLORS,
+  CATEGORICAL,
+  OTHER_COLOR,
+  type Bar,
   periodBars,
   pieChartSvg,
   stackedBarChartSvg,
@@ -156,6 +166,8 @@ const periodTo = ref(thisMonth)
 const groupBy = ref<string[]>(['period'])
 const metrics = ref<string[]>([])
 const filters = ref<Record<string, string[]>>({})
+/** Charts shown (draft, like the fields / metrics; a preset fills it). Default: every chart available for the selection. */
+const charts = ref<ChartType[]>([...CHART_TYPES])
 const sort = ref('')
 const dir = ref<'asc' | 'desc' | ''>('')
 const page = ref(1)
@@ -229,6 +241,7 @@ interface AnalysisConfig {
   groupBy: string[]
   metrics: string[]
   filters: Record<string, string[]>
+  charts: ChartType[]
 }
 const snapshotDraft = (): AnalysisConfig => ({
   periodFrom: periodFrom.value,
@@ -237,6 +250,7 @@ const snapshotDraft = (): AnalysisConfig => ({
   groupBy: orderGroupBy([...groupBy.value]),
   metrics: [...metrics.value],
   filters: Object.fromEntries(Object.entries(filters.value).map(([k, v]) => [k, [...v]])),
+  charts: CHART_TYPES.filter((c) => charts.value.includes(c)),
 })
 const applied = ref<AnalysisConfig>(snapshotDraft())
 /** Same config? (filter values compared as sets, keys order-free). */
@@ -252,6 +266,7 @@ function sameConfig(a: AnalysisConfig, b: AnalysisConfig): boolean {
         .filter((k) => c.filters[k].length)
         .sort()
         .map((k) => [k, [...c.filters[k]].sort()]),
+      CHART_TYPES.filter((x) => c.charts.includes(x)),
     ])
   return norm(a) === norm(b)
 }
@@ -362,6 +377,13 @@ function onToggleGroup(key: string): void {
   draftPreset.value = null
   groupBy.value = toggleGroupBy(groupBy.value, key)
 }
+/** Show / hide a chart type in the draft (a hand change: the preset becomes "Kustom"). */
+function onToggleChart(type: ChartType): void {
+  draftPreset.value = null
+  charts.value = charts.value.includes(type) ? charts.value.filter((c) => c !== type) : CHART_TYPES.filter((c) => c === type || charts.value.includes(c))
+}
+/** Draft matrix: which chart chips are possible for the draft selection (and why not). */
+const draftMatrix = computed(() => chartMatrix(snapshotDraft()))
 function onToggleMetric(key: string): void {
   draftPreset.value = null
   metrics.value = toggleMetric(metrics.value, key, metricOrder.value)
@@ -415,8 +437,16 @@ const activeFilters = computed(() => Object.entries(filters.value).filter(([, v]
 /** Terapkan & Hitung: the draft becomes the applied config; pivot + charts (+ overview when the wilayah changed) in one go. */
 async function applyDraft(): Promise<void> {
   if (!applyEnabled.value) return
-  markPending('apply')
   const a = applied.value
+  const next = snapshotDraft()
+  // Only the shown charts changed: the data on screen already has them — nothing to recalculate.
+  if (sameConfig({ ...next, charts: a.charts }, a)) {
+    applied.value = next
+    return
+  }
+  // Other fields / metrics: the chart metric follows the new selection (no leftover pick).
+  if (JSON.stringify([a.groupBy, a.metrics]) !== JSON.stringify([next.groupBy, next.metrics])) chartMetricPick.value = null
+  markPending('apply')
   const scopeChanged = a.wilayahId !== wilayahId.value || a.periodFrom !== periodFrom.value || a.periodTo !== periodTo.value
   applied.value = snapshotDraft()
   page.value = 1
@@ -436,6 +466,7 @@ function discardDraft(): void {
   groupBy.value = [...a.groupBy]
   metrics.value = [...a.metrics]
   filters.value = Object.fromEntries(Object.entries(a.filters).map(([k, v]) => [k, [...v]]))
+  charts.value = [...a.charts]
   draftPreset.value = null
 }
 
@@ -450,8 +481,10 @@ const presetNotice = ref<{ kind: 'error' | 'success'; text: string } | null>(nul
 /** The preset chosen into the draft (highlighted until a field / metric / filter is changed by hand). */
 const draftPreset = ref<string | null>(null)
 /** Copies a preset into the DRAFT only (applied with Terapkan & Hitung). */
-function applyPreset(p: { groupBy: string[]; metrics: string[]; filters?: Record<string, string[]> }, key: string): void {
+function applyPreset(p: { groupBy: string[]; metrics: string[]; filters?: Record<string, string[]>; charts?: ChartType[] }, key: string): void {
   draftPreset.value = key
+  // Everything is replaced (no leftover fields / metrics / charts of the previous choice).
+  charts.value = p.charts ? CHART_TYPES.filter((c) => (p.charts as ChartType[]).includes(c)) : [...CHART_TYPES]
   groupBy.value = p.groupBy.filter((k) => groupKeys.value.includes(k)).slice(0, MAX_GROUP_BY)
   const wanted = expandMetrics(p.metrics, tiers.value)
   const known = metricOrder.value.filter((k) => wanted.includes(k))
@@ -468,7 +501,7 @@ async function loadPresets(): Promise<void> {
 const savePresetAction = useAsyncAction(async (): Promise<void> => {
   presetNotice.value = null
   try {
-    const p = await savePreset({ name: presetName.value, groupBy: groupBy.value, metrics: metrics.value, filters: filters.value, shared: presetShared.value })
+    const p = await savePreset({ name: presetName.value, groupBy: groupBy.value, metrics: metrics.value, filters: filters.value, charts: charts.value, shared: presetShared.value })
     presetNotice.value = { kind: 'success', text: t('volume.presetSaved', { name: p.name }) }
     presetName.value = ''
     await loadPresets()
@@ -562,21 +595,19 @@ const saveTiersAction = useAsyncAction(async (): Promise<void> => {
 // Charts (aggregated chart data → SVG; rasterized for the export)
 // ---------------------------------------------------------------------------
 
-// What is drawn follows the APPLIED preset / fields / metrics (chartPlan):
-// the tier charts when a tier column is chosen, one chart per chosen measure,
-// and — every wilayah + Periode — the collective chart plus one per wilayah.
-const appliedPlan = computed(() => chartPlan(applied.value))
-/** The metric picked in "Metrik diagram"; while it is not in the applied plan, the plan's first one (the tiers when chosen). */
+// What is drawn follows the APPLIED preset / fields / metrics / chosen charts
+// (chartMatrix): tier charts only while a tier column is chosen (else the
+// tier mix is not available and every chart uses the chosen measures), the
+// many-valued fields as Top-N, every wilayah + Periode → comparing + per wilayah.
+const matrix = computed(() => chartMatrix(applied.value))
+/** The metric picked in "Metrik diagram"; while it is not in the applied matrix, its first one (the tiers when chosen). */
 const chartMetricPick = ref<ChartMetric | null>(null)
 const chartMetric = computed<ChartMetric>({
-  get: () => (chartMetricPick.value && appliedPlan.value.metrics.includes(chartMetricPick.value) ? chartMetricPick.value : appliedPlan.value.metrics[0]),
+  get: () => (chartMetricPick.value && matrix.value.metrics.includes(chartMetricPick.value) ? chartMetricPick.value : matrix.value.metrics[0]),
   set: (m) => (chartMetricPick.value = m),
 })
-const chartKinds = computed<ChartKind[]>(() => appliedPlan.value.kinds[chartMetric.value] || ['line'])
-const chartTab = ref<ChartKind>('line')
-watch(chartKinds, (kinds) => {
-  if (!kinds.includes(chartTab.value)) chartTab.value = kinds[0]
-})
+/** Comparing wilayah: the values, or each month's % share (not for an average). */
+const compareShare = ref(false)
 const chartData = ref<ChartData | null>(null)
 const chartError = ref('')
 const loadingChart = ref(false)
@@ -637,6 +668,7 @@ const chartHasData = computed(() => Boolean(chartData.value && Number(chartData.
 const fmtCount = (n: number): string => formatNumber(n, { maximumFractionDigits: 1 })
 const fmtPct = (n: number): string => `${formatNumber(n, { maximumFractionDigits: 1 })}%`
 
+const num = (v: unknown): number => (Number.isFinite(Number(v)) ? Number(v) : 0)
 const barDim = computed(() => chartData.value?.byCategory?.dim || null)
 const barCategories = computed<{ names: string[]; rows: Row[] }>(() => {
   const c = chartData.value?.byCategory
@@ -649,61 +681,188 @@ const barCategories = computed<{ names: string[]; rows: Row[] }>(() => {
   }
   return { names, rows }
 })
-/** Title of a collective chart. */
-function chartTitleFor(kind: ChartKind, m: ChartMetric): string {
-  if (m === 'tiers') {
-    if (kind === 'line') return t('volume.chartLineTitle')
-    if (kind === 'pie') return t('volume.chartPieTitle')
-    return barDim.value ? t('volume.chartBarTitle', { field: dimLabel(barDim.value) }) : t('volume.chartBarTierTitle')
-  }
-  const metric = metricLabel(m)
-  return kind === 'bar' && barDim.value ? t('volume.chartMeasureBarTitle', { metric, field: dimLabel(barDim.value) }) : t('volume.chartMeasureLineTitle', { metric })
+/** Categories for a metric: an average has no "Lainnya" (it cannot be derived from the rest). */
+function categoriesFor(m: ChartMetric): { names: string[]; rows: Row[]; otherLast: boolean } {
+  const c = chartData.value?.byCategory
+  const withOther = Boolean(c?.other) && isAdditive(m)
+  const n = barCategories.value.names.length - (c?.other && !withOther ? 1 : 0)
+  return { names: barCategories.value.names.slice(0, n), rows: barCategories.value.rows.slice(0, n), otherLast: withOther }
 }
-const chartTitle = computed(() => chartTitleFor(chartTab.value, chartMetric.value))
 const periodsOf = (d: ChartData): string[] => d.byPeriod.map((r) => String(r.period))
 const periodAxis = (periods: string[]): string[] => periods.map((p) => monthName(p, locale.value, 'short') || p)
 const periodTips = (periods: string[]): string[] => periods.map((p) => (monthName(p, locale.value) ? `${monthName(p, locale.value)} (${p})` : p))
+const valueOf = (r: Row, ser: ChartSeries[]): number => ser.reduce((a, s) => a + seriesValue(r, s), 0)
 
-/** A collective chart (every wilayah in scope) of a chart metric. */
-function buildSvg(kind: ChartKind, m: ChartMetric = chartMetric.value): string | null {
+/** One chart on the page / in the export: its SVG and the accessible data table (same numbers). */
+interface ChartBlock {
+  id: string
+  type: ChartType
+  metric: ChartMetric
+  title: string
+  svg: string
+  table: { head: string[]; rows: string[][] }
+  note?: string
+}
+const chartTypeLabel = (type: ChartType): string => t(`volume.chartTypes.${type}` as MessageKey)
+
+/** A collective chart (every wilayah in scope) of a type for a metric, or null (no data for it). */
+function buildBlock(type: ChartType, m: ChartMetric): ChartBlock | null {
   const d = chartData.value
+  if (!d || !chartHasData.value) return null
   const ser = seriesFor(m)
-  if (!d || !chartHasData.value || !ser.length) return null
+  if (!ser.length) return null
   const fmt = fmtFor(m)
-  const title = chartTitleFor(kind, m)
   const periods = periodsOf(d)
-  if (kind === 'line') {
-    return lineChartSvg({ title, periods, periodLabels: periodAxis(periods), periodTips: periodTips(periods), rows: d.byPeriod, series: ser, fmt, showTotal: m !== 'avg_berat' })
+  const ml = chartMetricLabel(m)
+  const id = `${type}:${m}`
+  const fmtRow = (vals: number[], f: (n: number) => string = fmt): string[] => vals.map((v) => f(v))
+  if (type === 'trend') {
+    const title = m === 'tiers' ? t('volume.chartLineTitle') : t('volume.chartMeasureLineTitle', { metric: ml })
+    const svg = lineChartSvg({ title, periods, periodLabels: periodAxis(periods), periodTips: periodTips(periods), rows: d.byPeriod, series: ser, fmt, showTotal: isAdditive(m), anchorLabel: t('volume.chartAnchorMean') })
+    return { id, type, metric: m, title, svg, table: { head: [dimLabel('period'), ...ser.map((s) => s.label)], rows: d.byPeriod.map((r, i) => [`${periods[i]} · ${monthName(periods[i], locale.value, 'month')}`, ...fmtRow(ser.map((s) => seriesValue(r, s)))]) } }
   }
-  if (kind === 'bar') {
-    let bars
+  if (type === 'compare') {
+    const names = wilayahNames.value
+    if (!names.length) return null
+    // Colour follows the wilayah (name order), the 9th and beyond fold into "Lainnya".
+    const keep = names.length > CATEGORICAL.length ? names.slice(0, CATEGORICAL.length - 1) : names
+    const rest = names.slice(keep.length)
+    const valuesOf = (list: string[]): number[] =>
+      periods.map((p) => list.reduce((a, w) => a + num((wilayahRows.value.get(w) || []).find((r) => String(r.period) === p)?.[m]), 0))
+    const lines: Array<{ label: string; color: string; values: number[] }> = keep.map((w, i) => ({ label: w || t('volume.emptyValue'), color: CATEGORICAL[i], values: valuesOf([w]) }))
+    if (rest.length && isAdditive(m)) lines.push({ label: t('volume.chartOther'), color: OTHER_COLOR, values: valuesOf(rest) })
+    const share = compareShare.value && isAdditive(m)
+    const title = t(share ? 'volume.chartCompareShareTitle' : 'volume.chartCompareTitle', { metric: ml })
+    const svg = multiLineChartSvg({ title, labels: periodAxis(periods), tips: periodTips(periods), series: lines, fmt, share, pct: fmtPct })
+    return { id, type, metric: m, title, svg, table: { head: [dimLabel('period'), ...lines.map((l) => l.label)], rows: periods.map((p, j) => [`${p} · ${monthName(p, locale.value, 'month')}`, ...lines.map((l) => fmt(l.values[j]))]) }, note: rest.length && !isAdditive(m) ? t('volume.chartCompareFolded', { count: rest.length }) : undefined }
+  }
+  if (type === 'bar') {
+    let bars: Bar[]
     if (barDim.value) {
-      // One bar per value of the first grouped field (other than Period); an
-      // average has no "Lainnya" bar (it cannot be derived from the rest).
-      const withOther = Boolean(d.byCategory?.other) && m !== 'avg_berat'
-      const n = barCategories.value.names.length - (d.byCategory?.other && !withOther ? 1 : 0)
-      bars = categoryBars({ names: barCategories.value.names.slice(0, n), rows: barCategories.value.rows.slice(0, n), series: ser, otherLast: withOther, fmt, totalLabel: m === 'tiers' ? metricLabel('grand_total') : chartMetricLabel(m) })
+      const c = categoriesFor(m)
+      bars = categoryBars({ names: c.names, rows: c.rows, series: ser, otherLast: c.otherLast, fmt, totalLabel: m === 'tiers' ? metricLabel('grand_total') : ml })
     } else if (m === 'tiers') bars = tierBars({ totals: d.totals, series: ser, fmt, pct: fmtPct })
     else bars = periodBars({ labels: periodAxis(periods), tips: periodTips(periods), rows: d.byPeriod, series: ser[0], fmt })
     if (!bars.length) return null
-    return barChartSvg({ title, bars, fmt })
+    const title = m === 'tiers' ? (barDim.value ? t('volume.chartBarTitle', { field: dimLabel(barDim.value) }) : t('volume.chartBarTierTitle')) : barDim.value ? t('volume.chartMeasureBarTitle', { metric: ml, field: dimLabel(barDim.value) }) : t('volume.chartMeasureLineTitle', { metric: ml })
+    return { id, type, metric: m, title, svg: barChartSvg({ title, bars, fmt }), table: { head: ['', ml], rows: bars.map((b) => [b.label, fmt(b.value)]) } }
   }
-  if (m !== 'tiers') return null
-  return pieChartSvg({ title, totals: d.totals, series: ser, fmt, pct: fmtPct, totalLabel: metricLabel('grand_total') })
+  if (type === 'donut') {
+    let items
+    let title: string
+    if (m === 'tiers') {
+      items = ser.map((s) => ({ label: s.label, value: seriesValue(d.totals, s), color: s.color }))
+      title = t('volume.chartPieTitle')
+    } else {
+      if (!barDim.value || !isAdditive(m)) return null
+      const c = categoriesFor(m)
+      items = c.names.map((name, i) => ({ label: name, value: num(c.rows[i][m]), color: c.otherLast && i === c.names.length - 1 ? OTHER_COLOR : CATEGORICAL[i % CATEGORICAL.length] }))
+      title = t('volume.chartDonutTitle', { metric: ml, field: dimLabel(barDim.value) })
+    }
+    // Slices under 3 % fold into "Lainnya" (the table keeps every slice).
+    const shown = foldSmall(items, 3, t('volume.chartOther'))
+    const { totals, series: sser } = shareSeries(shown)
+    const total = items.reduce((a, b) => a + b.value, 0)
+    const svg = pieChartSvg({ title, totals, series: sser, fmt, pct: fmtPct, totalLabel: m === 'tiers' ? metricLabel('grand_total') : ml })
+    return { id, type, metric: m, title, svg, table: { head: ['', ml, '%'], rows: items.map((x) => [x.label, fmt(x.value), total ? fmtPct((100 * x.value) / total) : '—']) } }
+  }
+  if (type === 'combo') {
+    const combo = matrix.value.combo
+    if (!combo) return null
+    const barM = combo.bar.includes(m) ? m : combo.bar[0]
+    const lineM = combo.line.includes(chartMetric.value) ? chartMetric.value : combo.line[0]
+    // Per value of the field when there is no Periode, else per month.
+    const byCat = Boolean(barDim.value) && !applied.value.groupBy.includes('period')
+    const c = byCat ? categoriesFor('avg_berat') : null
+    const rows = c ? c.rows : d.byPeriod
+    const labels = c ? c.names : periodAxis(periods)
+    const tips = c ? c.names : periodTips(periods)
+    const title = t('volume.chartComboTitle', { bar: chartMetricLabel(barM), line: chartMetricLabel(lineM) })
+    const barVals = rows.map((r) => num(r[barM]))
+    const lineVals = rows.map((r) => (r[lineM] === null || r[lineM] === undefined ? NaN : num(r[lineM])))
+    const svg = comboChartSvg({ title, labels, tips, bar: { label: chartMetricLabel(barM), values: barVals, fmt: fmtFor(barM) }, line: { label: chartMetricLabel(lineM), values: lineVals, fmt: fmtFor(lineM) } })
+    return { id: `combo:${barM}:${lineM}`, type, metric: barM, title, svg, table: { head: [byCat && barDim.value ? dimLabel(barDim.value) : dimLabel('period'), chartMetricLabel(barM), chartMetricLabel(lineM)], rows: rows.map((_, i) => [tips[i], fmtFor(barM)(barVals[i]), Number.isFinite(lineVals[i]) ? fmtFor(lineM)(lineVals[i]) : '—']) } }
+  }
+  if (type === 'topn') {
+    if (!barDim.value) return null
+    const c = categoriesFor(m)
+    const bars: Bar[] = c.names.map((name, i) => {
+      const v = valueOf(c.rows[i], ser)
+      return { label: name, value: v, color: c.otherLast && i === c.names.length - 1 ? OTHER_COLOR : BAR_COLORS[0], tip: `${name}\n${m === 'tiers' ? metricLabel('grand_total') : ml}: ${fmt(v)}` }
+    })
+    const groups = chartData.value?.byCategory?.groups || bars.length
+    const title = t('volume.chartTopTitle', { n: c.otherLast ? bars.length - 1 : bars.length, field: dimLabel(barDim.value), metric: m === 'tiers' ? metricLabel('grand_total') : ml })
+    return { id, type, metric: m, title, svg: hbarChartSvg({ title, bars, fmt }), table: { head: [dimLabel(barDim.value), ml], rows: bars.map((b) => [b.label, fmt(b.value)]) }, note: groups > bars.length ? t('volume.chartBarTop', { count: formatNumber(groups), other: t('volume.chartOther') }) : undefined }
+  }
+  if (type === 'mix') {
+    if (!series.value.length) return null
+    const byCat = Boolean(barDim.value) && !applied.value.groupBy.includes('period')
+    const c = byCat ? categoriesFor('grand_total') : null
+    const rows = c ? c.rows : d.byPeriod
+    const labels = c ? c.names : periodAxis(periods)
+    const title = t('volume.chartMixTitle', { by: c && barDim.value ? dimLabel(barDim.value) : t('volume.chartPerMonth') })
+    const svg = stackedBarChartSvg({ title, labels, tips: c ? c.names : periodTips(periods), rows, series: series.value, fmt: fmtCount, totalLabel: metricLabel('grand_total'), percent: true, pct: fmtPct })
+    return {
+      id, type, metric: 'tiers', title, svg,
+      table: { head: ['', ...series.value.map((s) => s.label)], rows: rows.map((r, i) => { const tot = valueOf(r, series.value); return [labels[i], ...series.value.map((s) => (tot ? fmtPct((100 * seriesValue(r, s)) / tot) : '—'))] }) },
+    }
+  }
+  if (type === 'cross') {
+    const x = d.byCross
+    if (!x || !x.rows.length) return x && x.tooMany ? { id, type, metric: m, title: chartTypeLabel('cross'), svg: '', table: { head: [], rows: [] }, note: t('volume.chartCrossTooMany') } : null
+    const [da, db] = x.dims
+    const cm: ChartMetric = isAdditive(m) && m !== 'tiers' ? m : 'grand_total'
+    const sum = (key: string): Map<string, number> => {
+      const out = new Map<string, number>()
+      for (const r of x.rows) out.set(String(r[key] ?? ''), (out.get(String(r[key] ?? '')) || 0) + num(r[cm]))
+      return out
+    }
+    // Top 10 of field 1, top 7 of field 2 (+ "Lainnya"), biggest first; colour follows the value of field 2.
+    const aKeys = [...sum(da).entries()].sort((p, q) => q[1] - p[1]).slice(0, 10).map(([k]) => k)
+    const bAll = [...sum(db).entries()].sort((p, q) => q[1] - p[1]).map(([k]) => k)
+    const bKeys = bAll.slice(0, bAll.length > CATEGORICAL.length ? CATEGORICAL.length - 1 : CATEGORICAL.length)
+    const restB = bAll.slice(bKeys.length)
+    const xs: ChartSeries[] = bKeys.map((k, i) => ({ key: `b${i}`, label: formatField(db, k), color: CATEGORICAL[i], keys: [`b${i}`] }))
+    if (restB.length) xs.push({ key: 'b_rest', label: t('volume.chartOther'), color: OTHER_COLOR, keys: ['b_rest'] })
+    const rows: Row[] = aKeys.map((ak) => {
+      const row: Row = {}
+      for (const r of x.rows) {
+        if (String(r[da] ?? '') !== ak) continue
+        const i = bKeys.indexOf(String(r[db] ?? ''))
+        const k = i >= 0 ? `b${i}` : 'b_rest'
+        row[k] = num(row[k]) + num(r[cm])
+      }
+      return row
+    })
+    const labels = aKeys.map((k) => formatField(da, k))
+    const title = t('volume.chartCrossTitle', { a: dimLabel(da), b: dimLabel(db), metric: chartMetricLabel(cm) })
+    const svg = stackedBarChartSvg({ title, labels, tips: labels, rows, series: xs, fmt: fmtFor(cm), totalLabel: chartMetricLabel(cm) })
+    return { id: `cross:${cm}`, type, metric: cm, title, svg, table: { head: [dimLabel(da), ...xs.map((s) => s.label)], rows: rows.map((r, i) => [labels[i], ...xs.map((s) => fmtFor(cm)(seriesValue(r, s)))]) } }
+  }
+  if (type === 'histogram') {
+    const h = d.byBerat
+    if (!h || (!h.bins.length && !h.invalid)) return null
+    const label = (b: { from: number; to: number | null }): string => (b.to === null ? `> ${b.from}` : `${b.from}–${b.to}`)
+    const bars: Bar[] = h.bins.map((b) => ({ label: label(b), value: b.grand_total, color: BAR_COLORS[0], tip: `${label(b)} kg\n${metricLabel('grand_total')}: ${fmtCount(b.grand_total)}` }))
+    if (h.invalid) bars.push({ label: t('volume.chartInvalidShort'), value: h.invalid, color: OTHER_COLOR, tip: `${metricLabel('t_invalid')}\n${metricLabel('grand_total')}: ${fmtCount(h.invalid)}` })
+    const title = t('volume.chartHistTitle')
+    return { id, type, metric: 'grand_total', title, svg: barChartSvg({ title, bars, fmt: fmtCount }), table: { head: [`${dimLabel('berat')}`, metricLabel('grand_total')], rows: bars.map((b) => [b.label, fmtCount(b.value)]) } }
+  }
+  return null
 }
-const currentSvg = computed(() => buildSvg(chartTab.value, chartMetric.value))
-watch(currentSvg, () => (tip.value = null))
+/** The collective charts on screen: every visible type for the chart metric on screen. */
+const chartBlocks = computed<ChartBlock[]>(() =>
+  matrix.value.visible.filter((type) => type !== 'wilayah').map((type) => buildBlock(type, variantFor(matrix.value, type, chartMetric.value))).filter((b): b is ChartBlock => Boolean(b))
+)
 
-/** Rows of the accessible data table under the chart (same numbers as the chart). */
-const chartTable = computed<{ head: string; rows: Array<{ name: string; values: number[] }> }>(() => {
-  const d = chartData.value
-  if (!d) return { head: '', rows: [] }
-  const ser = activeSeries.value
-  const line = (name: string, r: Row): { name: string; values: number[] } => ({ name, values: ser.map((s) => seriesValue(r, s)) })
-  if (chartTab.value === 'bar' && barDim.value) return { head: dimLabel(barDim.value), rows: barCategories.value.rows.map((r, i) => line(barCategories.value.names[i], r)) }
-  if (chartTab.value === 'line' || chartMetric.value !== 'tiers') return { head: dimLabel('period'), rows: d.byPeriod.map((r) => line(`${String(r.period)} · ${monthName(String(r.period), locale.value, 'month')}`, r)) }
-  return { head: '', rows: [line(metricLabel('grand_total'), d.totals)] }
-})
+// Hover tooltip: every mark carries its own text in data-tip (one tooltip per chart box).
+const tip = ref<{ id: string; text: string; x: number; y: number } | null>(null)
+function onChartMove(id: string, e: MouseEvent): void {
+  const el = (e.target as Element | null)?.closest?.('[data-tip]')
+  const box = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect()
+  tip.value = el && box ? { id, text: el.getAttribute('data-tip') || '', x: e.clientX - box.left, y: e.clientY - box.top } : null
+}
+watch(chartBlocks, () => (tip.value = null))
 
 // Per-wilayah charts (every wilayah + Periode): one chart per wilayah of the
 // chart metric on screen — tiers as stacked bars per month, a measure as bars
@@ -720,12 +879,13 @@ const wilayahRows = computed<Map<string, Row[]>>(() => {
   return map
 })
 const wilayahNames = computed(() => [...wilayahRows.value.keys()])
-const showPerWilayah = computed(() => appliedPlan.value.perWilayah && wilayahNames.value.length > 0 && chartHasData.value)
+const showPerWilayah = computed(() => matrix.value.visible.includes('wilayah') && wilayahNames.value.length > 0 && chartHasData.value)
 const wilPages = computed(() => Math.max(1, Math.ceil(wilayahNames.value.length / WIL_PAGE)))
 const wilVisible = computed(() => wilayahNames.value.slice((wilPage.value - 1) * WIL_PAGE, wilPage.value * WIL_PAGE))
 watch(chartData, () => (wilPage.value = 1))
+const wilayahMetric = computed(() => variantFor(matrix.value, 'wilayah', chartMetric.value))
 const wilayahTitle = (name: string, m: ChartMetric): string => t('volume.chartWilayahTitle', { wilayah: name || t('volume.emptyValue'), metric: chartMetricLabel(m) })
-function wilayahSvg(name: string, m: ChartMetric = chartMetric.value): string | null {
+function wilayahSvg(name: string, m: ChartMetric): string | null {
   const d = chartData.value
   if (!d) return null
   const periods = periodsOf(d)
@@ -739,25 +899,12 @@ function wilayahSvg(name: string, m: ChartMetric = chartMetric.value): string | 
   }
   return barChartSvg({ title, bars: periodBars({ labels: periodAxis(periods), tips: periodTips(periods), rows, series: measureSeries(m, metricLabel(m)), fmt }), fmt, width: 560 })
 }
-const wilayahSvgs = computed(() => wilVisible.value.map((name) => ({ name, svg: wilayahSvg(name, chartMetric.value) })))
+const wilayahSvgs = computed(() => wilVisible.value.map((name) => ({ name, title: wilayahTitle(name, wilayahMetric.value), svg: wilayahSvg(name, wilayahMetric.value) })))
 const wilTip = ref<{ name: string; text: string; x: number; y: number } | null>(null)
 function onWilayahMove(name: string, e: MouseEvent): void {
   const el = (e.target as Element | null)?.closest?.('[data-tip]')
   const box = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect()
   wilTip.value = el && box ? { name, text: el.getAttribute('data-tip') || '', x: e.clientX - box.left, y: e.clientY - box.top } : null
-}
-
-// Hover tooltip: every mark carries its own text in data-tip.
-const tip = ref<{ text: string; x: number; y: number } | null>(null)
-const chartBox = ref<HTMLElement | null>(null)
-function onChartMove(e: MouseEvent): void {
-  const el = (e.target as Element | null)?.closest?.('[data-tip]')
-  if (!el || !chartBox.value) {
-    tip.value = null
-    return
-  }
-  const box = chartBox.value.getBoundingClientRect()
-  tip.value = { text: el.getAttribute('data-tip') || '', x: e.clientX - box.left, y: e.clientY - box.top }
 }
 
 /** SVG → canvas → base64 PNG / JPEG (scale 2 — 1.5 for the smaller per-wilayah charts —, ≤ 4000 px a side as the server allows). */
@@ -786,19 +933,25 @@ function rasterize(svg: string, maxScale = 2): Promise<{ png: string; jpeg: stri
   })
 }
 /**
- * Every chart of the export (exportChartList): the collective charts of each
- * chosen chart metric and, for .xlsx with every wilayah + Periode, one chart
- * per wilayah of the metric on screen — drawn from the same data as the page.
+ * Every chart of the export (exportChartList), as shown: the visible collective
+ * charts (each metric of the multi-metric types), comparing wilayah, combo,
+ * Top-N and — .xlsx with the per-wilayah grid shown — one chart per wilayah.
  */
 async function chartImages(format: ExportFormat): Promise<ChartImage[]> {
   const out: ChartImage[] = []
-  for (const c of exportChartList(appliedPlan.value, chartMetric.value, showPerWilayah.value ? wilayahNames.value : [], format)) {
+  const seen = new Set<string>()
+  for (const c of exportChartList(matrix.value, chartMetric.value, showPerWilayah.value ? wilayahNames.value : [], format)) {
     const wil = c.section === 'wilayah'
-    const svg = wil ? wilayahSvg(c.wilayah || '', c.metric) : buildSvg(c.kind, c.metric)
+    const b = wil ? null : buildBlock(c.type, c.metric)
+    const svg = wil ? wilayahSvg(c.wilayah || '', c.metric) : b && b.svg
     if (!svg) continue
+    const key = wil ? `w:${c.wilayah}` : (b as ChartBlock).id
+    if (seen.has(key)) continue
+    seen.add(key)
     const img = await rasterize(svg, wil ? 1.5 : 2)
-    const title = wil ? wilayahTitle(c.wilayah || '', c.metric) : chartTitleFor(c.kind, c.metric)
-    out.push(format === 'pdf' ? { title, jpeg: img.jpeg, section: c.section } : { title, png: img.png, section: c.section })
+    const title = wil ? wilayahTitle(c.wilayah || '', c.metric) : (b as ChartBlock).title
+    const group = t(`volume.chartGroups.${c.group}` as MessageKey)
+    out.push(format === 'pdf' ? { title, jpeg: img.jpeg, section: c.section, group } : { title, png: img.png, section: c.section, group })
   }
   return out
 }
@@ -1022,7 +1175,6 @@ watch(filterSearch, () => {
 })
 
 const jobStatusLabel = (s: string): string => t(`volume.jobStatus.${s}` as MessageKey)
-const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
 </script>
 
 <template>
@@ -1371,6 +1523,13 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
             >
               {{ t(`volume.builtinPresets.${p.key}` as MessageKey) }}
             </button>
+            <!-- No preset (or a preset changed by hand): the draft is a custom selection -->
+            <span
+              class="inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold"
+              :class="draftPreset === null ? 'border-slate-500 bg-slate-700 text-white' : 'border-dashed border-slate-300 text-slate-400'"
+              :aria-current="draftPreset === null ? 'true' : undefined"
+              data-testid="volume-preset-custom"
+            >{{ t('volume.presetCustom') }}</span>
             <span
               v-for="p in presets"
               :key="`saved-${p.id}`"
@@ -1423,6 +1582,22 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
             <label v-for="k in otherMetrics" :key="k" class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs" :class="metrics.includes(k) ? 'border-emerald-400 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700'">
               <input type="checkbox" class="h-3.5 w-3.5" :checked="metrics.includes(k)" :data-metric="k" @change="onToggleMetric(k)" />
               {{ metricLabel(k) }}
+            </label>
+          </div>
+        </div>
+        <!-- Charts shown (draft, applied with Terapkan; a chart the draft selection cannot draw is disabled with its reason) -->
+        <div class="space-y-1">
+          <p class="label">{{ t('volume.chartsShown') }}</p>
+          <div class="flex flex-wrap gap-2" data-testid="volume-chart-toggles">
+            <label
+              v-for="type in CHART_TYPES"
+              :key="type"
+              class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs"
+              :class="[charts.includes(type) && !draftMatrix.available[type] ? 'border-brand-400 bg-brand-50 font-semibold text-brand-900' : 'border-slate-200 text-slate-700', draftMatrix.available[type] ? 'opacity-50' : '']"
+              :title="draftMatrix.available[type] ? t(draftMatrix.available[type] as MessageKey) : undefined"
+            >
+              <input type="checkbox" class="h-3.5 w-3.5" :checked="charts.includes(type)" :data-chart-toggle="type" :data-available="draftMatrix.available[type] ? 'no' : 'yes'" @change="onToggleChart(type)" />
+              {{ chartTypeLabel(type) }}
             </label>
           </div>
         </div>
@@ -1501,35 +1676,24 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
         </div>
       </div>
 
-      <!-- Charts -->
+      <!-- Charts: every shown chart type of the applied selection (chartMatrix) -->
       <section class="card overflow-hidden" data-testid="volume-charts">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
           <div>
             <h2 class="text-base font-bold text-slate-900">{{ t('volume.chartsTitle') }}</h2>
             <p class="text-xs text-slate-500">{{ t('volume.chartsHint') }}</p>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-          <label class="flex items-center gap-2 text-xs font-semibold text-slate-600">
-            {{ t('volume.chartMetricLabel') }}
-            <select v-model="chartMetric" class="input !w-auto !py-1 text-xs" data-testid="volume-chart-metric">
-              <option v-for="m in appliedPlan.metrics" :key="m" :value="m">{{ chartMetricLabel(m) }}</option>
-            </select>
-          </label>
-          <div class="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1" role="tablist" data-testid="volume-chart-tabs">
-            <button
-              v-for="k in chartKinds"
-              :key="k"
-              type="button"
-              role="tab"
-              :aria-selected="chartTab === k"
-              class="inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold"
-              :class="chartTab === k ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'"
-              :data-chart-tab="k"
-              @click="chartTab = k"
-            >
-              <component :is="chartIcons[k]" :size="14" /> {{ t(`volume.chartTabs.${k}` as MessageKey) }}
-            </button>
-          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-600">
+              {{ t('volume.chartMetricLabel') }}
+              <select v-model="chartMetric" class="input !w-auto !py-1 text-xs" data-testid="volume-chart-metric">
+                <option v-for="m in matrix.metrics" :key="m" :value="m">{{ chartMetricLabel(m) }}</option>
+              </select>
+            </label>
+            <div v-if="matrix.visible.includes('compare')" class="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" :aria-label="t('volume.chartTypes.compare')" data-testid="volume-compare-mode">
+              <button type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold" :class="!compareShare ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600'" :aria-pressed="!compareShare" data-compare="normal" @click="compareShare = false">{{ t('volume.compareNormal') }}</button>
+              <button type="button" class="rounded-md px-2.5 py-1 text-xs font-semibold disabled:opacity-50" :class="compareShare ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600'" :aria-pressed="compareShare" :disabled="!isAdditive(variantFor(matrix, 'compare', chartMetric))" :title="t('volume.compareShareHint')" data-compare="share" @click="compareShare = true">{{ t('volume.compareShare') }}</button>
+            </div>
           </div>
         </div>
         <div class="relative min-h-[14rem] p-5" :aria-busy="loadingChart">
@@ -1538,83 +1702,88 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
               <Loader2 :size="16" class="animate-spin text-brand-600" /> {{ t('volume.loadingCalc') }}
             </span>
           </div>
-          <div class="space-y-3 transition-opacity" :class="loadingChart ? 'pointer-events-none opacity-40' : ''">
-          <p v-if="chartError" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" data-testid="volume-chart-error">{{ chartError }}</p>
-          <p v-if="currentSvg" class="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800">
-            <span v-if="showPerWilayah" class="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-800 ring-1 ring-brand-200" data-testid="volume-chart-collective">{{ t('volume.chartCollective') }}</span>
-            <span data-testid="volume-chart-title">{{ chartTitle }}</span>
-          </p>
-          <p v-if="!currentSvg && !(loadingChart && !chartData)" class="rounded-lg bg-slate-50 px-3 py-6 text-center text-sm text-slate-500" data-testid="volume-chart-empty">{{ t('volume.chartEmpty') }}</p>
-          <div v-else ref="chartBox" class="chart-box relative" :data-chart="chartTab" data-testid="volume-chart" @mousemove="onChartMove" @mouseleave="tip = null">
-            <!-- eslint-disable-next-line vue/no-v-html -- SVG built from escaped aggregated numbers / labels (lib/volumeChart.ts) -->
-            <div v-html="currentSvg" />
-            <div
-              v-if="tip"
-              class="pointer-events-none absolute z-10 max-w-xs -translate-x-1/2 -translate-y-full whitespace-pre rounded-md bg-slate-900 px-2 py-1 text-xs text-white shadow-lg"
-              :style="{ left: `${tip.x}px`, top: `${tip.y - 10}px` }"
-              data-testid="volume-chart-tip"
-            >
-              {{ tip.text }}
-            </div>
-          </div>
-          <p v-if="chartTab === 'bar' && chartData && chartData.byCategory && chartData.byCategory.other" class="text-xs text-slate-500">
-            {{ t('volume.chartBarTop', { count: formatNumber(chartData.byCategory.groups), other: t('volume.chartOther') }) }}
-          </p>
-          <p v-if="chartFolded" class="text-xs text-slate-500" data-testid="volume-chart-folded">{{ t('volume.chartFoldNote') }}</p>
-          <details v-if="currentSvg && chartTable.rows.length" class="text-sm">
-            <summary class="cursor-pointer text-xs font-semibold text-slate-600">{{ t('volume.chartTable') }}</summary>
-            <div class="mt-2 overflow-x-auto">
-              <table class="min-w-full text-xs">
-                <thead class="bg-slate-50 text-left font-semibold text-slate-500">
-                  <tr>
-                    <th class="px-3 py-1.5">{{ chartTable.head }}</th>
-                    <th v-for="s in activeSeries" :key="s.key" class="whitespace-nowrap px-3 py-1.5 text-right">{{ s.label }}</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  <tr v-for="(r, i) in chartTable.rows" :key="i">
-                    <td class="px-3 py-1.5 text-slate-800">{{ r.name }}</td>
-                    <td v-for="(v, j) in r.values" :key="j" class="px-3 py-1.5 text-right tabular-nums">{{ fmtFor(chartMetric)(v) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </details>
-          <!-- Per wilayah: one chart per wilayah of the chart metric, a page of 6 at a time -->
-          <div v-if="showPerWilayah" class="space-y-3 border-t border-slate-100 pt-4" data-testid="volume-chart-wilayah">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p class="text-sm font-bold text-slate-900">{{ t('volume.chartPerWilayahTitle') }}</p>
-                <p class="text-xs text-slate-500">{{ t('volume.chartPerWilayahHint', { metric: chartMetricLabel(chartMetric) }) }}</p>
-              </div>
-              <div v-if="wilPages > 1" class="flex items-center gap-2 text-xs text-slate-500">
-                <span data-testid="volume-chart-wilayah-page">{{ t('volume.chartWilayahPage', { from: (wilPage - 1) * WIL_PAGE + 1, to: Math.min(wilPage * WIL_PAGE, wilayahNames.length), total: wilayahNames.length }) }}</span>
-                <button type="button" class="btn btn-secondary btn-sm" :disabled="wilPage <= 1" data-testid="volume-chart-wilayah-prev" @click="wilPage--">{{ t('common.prev') }}</button>
-                <button type="button" class="btn btn-secondary btn-sm" :disabled="wilPage >= wilPages" data-testid="volume-chart-wilayah-next" @click="wilPage++">{{ t('common.next') }}</button>
-              </div>
-            </div>
-            <div class="grid gap-4 lg:grid-cols-2">
-              <div
-                v-for="w in wilayahSvgs"
-                :key="w.name"
-                class="chart-box relative rounded-lg border border-slate-100 p-2"
-                :data-wilayah="w.name"
-                data-testid="volume-chart-wilayah-item"
-                @mousemove="onWilayahMove(w.name, $event)"
-                @mouseleave="wilTip = null"
-              >
+          <div class="space-y-5 transition-opacity" :class="loadingChart ? 'pointer-events-none opacity-40' : ''">
+            <p v-if="chartError" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" data-testid="volume-chart-error">{{ chartError }}</p>
+            <!-- Chosen charts that this selection cannot draw, with the reason -->
+            <ul v-if="matrix.hidden.length" class="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="volume-chart-hidden">
+              <li v-for="h in matrix.hidden" :key="h.type" :data-type="h.type">
+                <span class="font-semibold">{{ chartTypeLabel(h.type) }}</span> — {{ t(h.reason as MessageKey) }}
+              </li>
+            </ul>
+            <p v-if="!chartHasData && !(loadingChart && !chartData)" class="rounded-lg bg-slate-50 px-3 py-6 text-center text-sm text-slate-500" data-testid="volume-chart-empty">{{ t('volume.chartEmpty') }}</p>
+            <p v-else-if="chartData && !chartBlocks.length && !showPerWilayah" class="rounded-lg bg-slate-50 px-3 py-6 text-center text-sm text-slate-500" data-testid="volume-chart-none">{{ t('volume.chartNoneVisible') }}</p>
+            <div v-for="b in chartBlocks" :key="b.id" class="space-y-2" data-testid="volume-chart-block" :data-chart="b.type" :data-metric="b.metric">
+              <p class="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800">
+                <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600">{{ chartTypeLabel(b.type) }}</span>
+                <span v-if="matrix.perWilayah && b.type !== 'compare'" class="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-800 ring-1 ring-brand-200" data-testid="volume-chart-collective">{{ t('volume.chartCollective') }}</span>
+                <span data-testid="volume-chart-title">{{ b.title }}</span>
+              </p>
+              <div v-if="b.svg" class="chart-box relative" data-testid="volume-chart" :data-chart="b.type" @mousemove="onChartMove(b.id, $event)" @mouseleave="tip = null">
                 <!-- eslint-disable-next-line vue/no-v-html -- SVG built from escaped aggregated numbers / labels (lib/volumeChart.ts) -->
-                <div v-if="w.svg" v-html="w.svg" />
+                <div v-html="b.svg" />
                 <div
-                  v-if="wilTip && wilTip.name === w.name"
+                  v-if="tip && tip.id === b.id"
                   class="pointer-events-none absolute z-10 max-w-xs -translate-x-1/2 -translate-y-full whitespace-pre rounded-md bg-slate-900 px-2 py-1 text-xs text-white shadow-lg"
-                  :style="{ left: `${wilTip.x}px`, top: `${wilTip.y - 10}px` }"
+                  :style="{ left: `${tip.x}px`, top: `${tip.y - 10}px` }"
+                  data-testid="volume-chart-tip"
                 >
-                  {{ wilTip.text }}
+                  {{ tip.text }}
+                </div>
+              </div>
+              <p v-if="b.note" class="text-xs text-slate-500">{{ b.note }}</p>
+              <p v-if="b.metric === 'tiers' && chartFolded" class="text-xs text-slate-500" data-testid="volume-chart-folded">{{ t('volume.chartFoldNote') }}</p>
+              <details v-if="b.table.rows.length" class="text-sm">
+                <summary class="cursor-pointer text-xs font-semibold text-slate-600">{{ t('volume.chartTable') }}</summary>
+                <div class="mt-2 overflow-x-auto">
+                  <table class="min-w-full text-xs">
+                    <thead class="bg-slate-50 text-left font-semibold text-slate-500">
+                      <tr><th v-for="(h, i) in b.table.head" :key="i" class="whitespace-nowrap px-3 py-1.5" :class="i ? 'text-right' : ''">{{ h }}</th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      <tr v-for="(r, i) in b.table.rows" :key="i">
+                        <td v-for="(v, j) in r" :key="j" class="px-3 py-1.5" :class="j ? 'text-right tabular-nums' : 'text-slate-800'">{{ v }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </div>
+            <!-- Per wilayah: one chart per wilayah of the chart metric, a page of 6 at a time -->
+            <div v-if="showPerWilayah" class="space-y-3 border-t border-slate-100 pt-4" data-testid="volume-chart-wilayah">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p class="text-sm font-bold text-slate-900">{{ t('volume.chartPerWilayahTitle') }}</p>
+                  <p class="text-xs text-slate-500">{{ t('volume.chartPerWilayahHint', { metric: chartMetricLabel(wilayahMetric) }) }}</p>
+                </div>
+                <div v-if="wilPages > 1" class="flex items-center gap-2 text-xs text-slate-500">
+                  <span data-testid="volume-chart-wilayah-page">{{ t('volume.chartWilayahPage', { from: (wilPage - 1) * WIL_PAGE + 1, to: Math.min(wilPage * WIL_PAGE, wilayahNames.length), total: wilayahNames.length }) }}</span>
+                  <button type="button" class="btn btn-secondary btn-sm" :disabled="wilPage <= 1" data-testid="volume-chart-wilayah-prev" @click="wilPage--">{{ t('common.prev') }}</button>
+                  <button type="button" class="btn btn-secondary btn-sm" :disabled="wilPage >= wilPages" data-testid="volume-chart-wilayah-next" @click="wilPage++">{{ t('common.next') }}</button>
+                </div>
+              </div>
+              <div class="grid gap-4 lg:grid-cols-2">
+                <div
+                  v-for="w in wilayahSvgs"
+                  :key="w.name"
+                  class="chart-box relative rounded-lg border border-slate-100 p-2"
+                  :data-wilayah="w.name"
+                  data-testid="volume-chart-wilayah-item"
+                  @mousemove="onWilayahMove(w.name, $event)"
+                  @mouseleave="wilTip = null"
+                >
+                  <p class="px-1 pb-1 text-sm font-semibold text-slate-800" data-testid="volume-chart-wilayah-title">{{ w.title }}</p>
+                  <!-- eslint-disable-next-line vue/no-v-html -- SVG built from escaped aggregated numbers / labels (lib/volumeChart.ts) -->
+                  <div v-if="w.svg" v-html="w.svg" />
+                  <div
+                    v-if="wilTip && wilTip.name === w.name"
+                    class="pointer-events-none absolute z-10 max-w-xs -translate-x-1/2 -translate-y-full whitespace-pre rounded-md bg-slate-900 px-2 py-1 text-xs text-white shadow-lg"
+                    :style="{ left: `${wilTip.x}px`, top: `${wilTip.y - 10}px` }"
+                  >
+                    {{ wilTip.text }}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
           </div>
         </div>
       </section>

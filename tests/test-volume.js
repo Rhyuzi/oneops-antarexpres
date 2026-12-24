@@ -692,6 +692,12 @@ async function main() {
     ], "average = Σ berat / resi with a valid weight (9 / 5), not the mean of averages");
     assert.deepStrictEqual(CH.otherOf([{ grand_total: 3, avg_berat: 2 }], { grand_total: 5, avg_berat: 1.7 }, ["grand_total", "avg_berat"]), { grand_total: 2, avg_berat: null });
     assert.strictEqual(CH.otherOf([{ grand_total: 5 }], { grand_total: 5 }, ["grand_total"]), null);
+    assert.strictEqual(CH.categoryDim({ groupBy: ["period", "berat", "zona"] }), "zona", "Berat has the histogram, not the category bars");
+    assert.deepStrictEqual([CH.crossDims({ groupBy: ["zona", "status_sla"] }), CH.crossDims({ groupBy: ["period", "zona"] })], [["zona", "status_sla"], null]);
+    const h = CH.beratBins([{ berat: "", grand_total: 2 }, { berat: "0.5", grand_total: 1 }, { berat: "1", grand_total: 3 }, { berat: "3.2", grand_total: 4 }, { berat: "45", grand_total: 1 }]);
+    assert.strictEqual(h.invalid, 2);
+    assert.deepStrictEqual(h.bins.slice(0, 4).map((b) => [b.key, b.from, b.to, b.grand_total]), [["1", 0, 1, 4], ["2", 1, 2, 0], ["3", 2, 3, 0], ["4", 3, 4, 4]], "1 kg buckets (empty ones kept: a histogram has no gaps)");
+    assert.deepStrictEqual(h.bins[h.bins.length - 1], { key: ">30", from: 30, to: null, grand_total: 1 });
   });
   await test("XLSX charts: sheet \"Diagram\" (collective, one per row) + \"Diagram per Wilayah\" (two per row) — titles above, no overlap", async () => {
     const q = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "wilayah,period", metrics: "tiers,grand_total" }, { mode: "all" }, DEF);
@@ -900,28 +906,62 @@ async function main() {
     assert.strictEqual(V.tierSum({ "tier:1-4": 1, "tier:5": 2, t_invalid: 6, t_unmatched: 1 }), 10);
   });
 
-  await test("chart plan: preset / fields / metrics → collective charts (+ one per wilayah for every wilayah + Periode); export list", () => {
-    const presets = Object.fromEntries(R.BUILTIN_PRESETS.map((p) => [p.key, { groupBy: p.groupBy, metrics: V.expandMetrics(p.metrics, T(["1-4", "5+"])) }]));
-    const plan = (key, wilayahId = null, extra = []) => V.chartPlan({ wilayahId, groupBy: [...presets[key].groupBy, ...extra], metrics: presets[key].metrics });
-    const monthly = plan("tier_monthly");
-    assert.deepStrictEqual([monthly.metrics, monthly.kinds.tiers, monthly.kinds.grand_total, monthly.perWilayah], [["tiers", "grand_total"], ["line", "bar", "pie"], ["line", "bar"], true], "Tier per bulan, every wilayah");
-    assert.strictEqual(plan("tier_monthly", 3).perWilayah, false, "one wilayah: collective only");
-    assert.deepStrictEqual([plan("volume_by_gerai").metrics, plan("volume_by_gerai").perWilayah], [["grand_total", "sum_berat", "sum_berat_volume"], false], "Volume per gerai: one chart per measure, no tier charts");
-    assert.deepStrictEqual([plan("weight_distribution").metrics, plan("sla_by_zona").metrics, plan("tier_by_tujuan").perWilayah], [["grand_total"], ["tiers", "grand_total"], false]);
-    assert.ok(plan("volume_by_gerai", null, ["period"]).perWilayah, "+ Periode chip → per wilayah too");
-    assert.deepStrictEqual(V.chartPlan({ wilayahId: null, groupBy: ["period"], metrics: ["avg_berat"] }).kinds.avg_berat, ["line", "bar"], "no pie of an average");
-    const list = V.exportChartList(monthly, "grand_total", ["Cianjur", "Garut"], "xlsx");
-    assert.deepStrictEqual(list.map((c) => [c.section, c.metric, c.kind, c.wilayah || ""]), [
-      ["collective", "tiers", "line", ""], ["collective", "tiers", "bar", ""], ["collective", "tiers", "pie", ""],
-      ["collective", "grand_total", "line", ""], ["collective", "grand_total", "bar", ""],
-      ["wilayah", "grand_total", "bar", "Cianjur"], ["wilayah", "grand_total", "bar", "Garut"],
+  const TIERS2 = T(["1-4", "5+"]);
+  const presetCfg = (key, extra = {}) => {
+    const p = R.BUILTIN_PRESETS.find((x) => x.key === key);
+    return { wilayahId: null, groupBy: p.groupBy, metrics: V.expandMetrics(p.metrics, TIERS2), charts: p.charts, ...extra };
+  };
+  await test("LPB metric → chart matrix per preset: Tier per bulan, Tier per kota tujuan, Volume per gerai, SLA per zona, Sebaran berat", () => {
+    const monthly = V.chartMatrix(presetCfg("tier_monthly"));
+    assert.deepStrictEqual(monthly.metrics, ["tiers", "grand_total"]);
+    assert.deepStrictEqual(monthly.visible, ["trend", "compare", "bar", "donut", "mix", "wilayah"], "trend + Tier Mix + bar / donut, compare + per wilayah for every wilayah");
+    assert.deepStrictEqual(V.chartMatrix(presetCfg("tier_monthly", { wilayahId: 3 })).hidden.map((h) => [h.type, h.reason]), [["compare", "volume.chartNeedAllWilayah"], ["wilayah", "volume.chartNeedAllWilayah"]], "one wilayah: compare / per wilayah hidden with the reason");
+    const kota = V.chartMatrix(presetCfg("tier_by_tujuan"));
+    assert.deepStrictEqual([kota.visible, kota.hidden, kota.categoryDim], [["bar", "donut", "topn"], [{ type: "trend", reason: "volume.chartNeedPeriod" }], "tujuan_kota"], "Top-N kota + bar / donut; trend hidden without Periode");
+    assert.deepStrictEqual(V.chartMatrix(presetCfg("tier_by_tujuan", { groupBy: ["tujuan_kota", "period"] })).visible, ["trend", "bar", "donut", "topn"], "+ Periode → trend");
+    const gerai = V.chartMatrix(presetCfg("volume_by_gerai"));
+    assert.deepStrictEqual([gerai.visible, gerai.combo], [["combo", "topn"], { bar: ["grand_total", "sum_berat_volume"], line: ["sum_total_biaya"] }], "Top-N gerai + combo (resi / volume weight vs charge)");
+    assert.ok(!gerai.metrics.includes("tiers") && !gerai.visible.includes("mix"), "no tier chart without tiers");
+    const sla = V.chartMatrix(presetCfg("sla_by_zona"));
+    assert.deepStrictEqual([sla.visible, sla.crossDims, sla.metrics], [["bar", "cross"], ["zona", "status_sla"], ["grand_total"]], "Zona × Status SLA stacked, SLA counts not KG tiers");
+    const berat = V.chartMatrix(presetCfg("weight_distribution"));
+    assert.deepStrictEqual([berat.visible, berat.categoryDim], [["bar", "donut", "mix", "histogram"], null], "tier bar / donut + Tier Mix + Berat histogram");
+    assert.ok(R.BUILTIN_PRESETS.every((p) => p.charts.every((c) => V.CHART_TYPES.includes(c))) && JSON.stringify(R.CHART_TYPES) === JSON.stringify(V.CHART_TYPES), "same chart types on both sides");
+  });
+  await test("every weight tier off: no tier chart (Tier Mix not available), the charts use the active measures; nothing chartable → reasons", () => {
+    const off = V.chartMatrix({ wilayahId: null, groupBy: ["period", "tujuan_kecamatan"], metrics: ["sum_berat", "avg_berat"] });
+    assert.deepStrictEqual(off.metrics, ["sum_berat", "avg_berat"], "chart metrics = the active measures");
+    assert.strictEqual(off.available.mix, "volume.chartNeedTiers");
+    assert.ok(off.hidden.some((h) => h.type === "mix"), "chosen Tier Mix → shown as hidden with the reason");
+    assert.deepStrictEqual(off.variants.donut, ["sum_berat"], "no donut of an average");
+    assert.strictEqual(V.variantFor(off, "trend", "tiers"), "sum_berat", "a stale 'tiers' pick falls back to an active measure");
+    assert.strictEqual(V.chartMatrix({ wilayahId: 1, groupBy: [], metrics: ["avg_berat"] }).visible.join(","), "bar,combo", "no field, no Periode: the bar + Jumlah resi vs Rata-rata (combo)");
+    const onlyInvalid = V.chartMatrix({ wilayahId: 1, groupBy: ["period"], metrics: ["t_invalid"] });
+    assert.ok(onlyInvalid.metrics.includes("tiers"), "an invalid / outside bucket alone still is a tier chart");
+    assert.deepStrictEqual(V.chartMatrix({ wilayahId: 1, groupBy: ["period"], metrics: ["grand_total"], charts: [] }).visible, [], "nothing chosen → empty (the page says so)");
+    assert.ok(V.HIGH_CARDINALITY.includes("tujuan_kecamatan") && V.HIGH_CARDINALITY.includes("partner"));
+    assert.strictEqual(V.categoryDim(["period", "berat", "zona"]), "zona");
+    assert.deepStrictEqual(V.crossDims(["period", "zona", "status_sla"]), CH.crossDims({ groupBy: ["period", "zona", "status_sla"] }), "same rule as the server");
+  });
+  await test("export list follows the shown charts: collective (each metric), then comparing wilayah, combo, Top-N; per wilayah for .xlsx only", () => {
+    const m = V.chartMatrix({ wilayahId: null, groupBy: ["period", "gerai_manifest"], metrics: ["tier:1-4", "grand_total", "sum_total_biaya"], charts: ["trend", "compare", "combo", "topn", "mix", "wilayah"] });
+    const list = V.exportChartList(m, "grand_total", ["Cianjur", "Garut"], "xlsx");
+    assert.deepStrictEqual(list.map((c) => [c.group, c.type, c.metric, c.wilayah || ""]), [
+      ["collective", "trend", "tiers", ""], ["collective", "trend", "grand_total", ""], ["collective", "trend", "sum_total_biaya", ""], ["collective", "mix", "tiers", ""],
+      ["compare", "compare", "grand_total", ""],
+      ["combo", "combo", "grand_total", ""],
+      ["topn", "topn", "tiers", ""], ["topn", "topn", "grand_total", ""], ["topn", "topn", "sum_total_biaya", ""],
+      ["wilayah", "wilayah", "grand_total", "Cianjur"], ["wilayah", "wilayah", "grand_total", "Garut"],
     ]);
-    assert.ok(V.exportChartList(monthly, "tiers", ["Cianjur"], "pdf").every((c) => c.section === "collective"), "pdf: collective only");
-    assert.deepStrictEqual(V.exportChartList(monthly, "tiers", ["Cianjur"], "csv"), []);
-    assert.strictEqual(V.exportChartList(plan("volume_by_gerai"), "tiers", ["Cianjur"], "xlsx").filter((c) => c.section === "wilayah").length, 0);
-    assert.deepStrictEqual(V.exportChartList(V.chartPlan({ wilayahId: null, groupBy: ["period"], metrics: ["sum_berat"] }), "tiers", ["A"], "xlsx").slice(-1)[0].metric, "sum_berat", "a metric not on screen falls back to the first");
+    assert.ok(V.exportChartList(m, "tiers", ["Cianjur"], "pdf").every((c) => c.section === "collective"), "pdf: collective only");
+    assert.deepStrictEqual(V.exportChartList(m, "tiers", ["Cianjur"], "csv"), []);
+    assert.strictEqual(V.exportChartList({ ...m, visible: m.visible.filter((t) => t !== "wilayah") }, "tiers", ["A"], "xlsx").filter((c) => c.section === "wilayah").length, 0, "per wilayah toggled off → none");
     assert.ok(V.treeGrouped(["wilayah", "tujuan_kecamatan"]) && !V.treeGrouped(["period"]));
     assert.strictEqual(V.perWilayahCharts({ wilayahId: null, groupBy: ["period"] }), CH.perWilayahCharts({ wilayahId: null, groupBy: ["period"] }), "same rule as the server");
+  });
+  await test("presets carry their charts: built-in + saved (normalized, older presets = every chart)", () => {
+    assert.deepStrictEqual(R.normalizeCharts(["histogram", "trend", "nope"]), ["trend", "histogram"]);
+    assert.deepStrictEqual(R.normalizeCharts(undefined), [...R.CHART_TYPES]);
   });
 
   section("charts (src/lib/volumeChart.ts)");
@@ -995,6 +1035,32 @@ async function main() {
     assert.ok(st.includes(">1-2 KG<") && st.includes(">Invalid<"), "legend");
     const seg = /<rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="([\d.]+)" fill="#84b9f3"/.exec(st);
     assert.ok(seg, "lower segment drawn as a rect");
+  });
+  await test("chart engine: trend anchor, compare (normal / % share), combo (two panels, no 2nd axis), Top-N, 100 % Tier Mix, donut folding < 3 %", () => {
+    const fmt = (n) => String(n);
+    const line = C.lineChartSvg({ title: "t", periods: ["2026-06", "2026-07"], rows: [{ grand_total: 4 }, { grand_total: 8 }], series: [C.measureSeries("grand_total", "Resi")], fmt, anchorLabel: "avg" });
+    assert.ok(/data-anchor="mean"/.test(line) && line.includes(">avg 6<"), "thin mean anchor line");
+    const cmp = (share) => C.multiLineChartSvg({ title: "c", labels: ["Jun", "Jul"], tips: ["Juni", "Juli"], series: [{ label: "A", color: C.CATEGORICAL[0], values: [3, 1] }, { label: "B", color: C.CATEGORICAL[1], values: [1, 3] }], fmt, share });
+    assert.strictEqual((cmp(false).match(/<polyline/g) || []).length, 2, "one line per wilayah on one canvas");
+    assert.ok(cmp(false).includes('data-tip="A · Juni: 3"'));
+    assert.ok(cmp(true).includes('data-tip="A · Juni: 75% (3)"') && cmp(true).includes(">100%<"), "% share of the month total");
+    const combo = C.comboChartSvg({ title: "x", labels: ["G1", "G2"], tips: ["G1", "G2"], bar: { label: "Resi", values: [10, 5], fmt }, line: { label: "Biaya", values: [1000, NaN], fmt } });
+    assert.strictEqual((combo.match(/<path [^>]*data-tip/g) || []).length, 2, "bars");
+    assert.strictEqual((combo.match(/<circle [^>]*data-tip/g) || []).length, 1, "line points (a missing value is skipped)");
+    assert.ok(combo.includes(">Resi<") && combo.includes(">Biaya<"), "each panel titled with its measure");
+    const pills = (combo.match(/rx="9" fill="#1b64be"/g) || []).length;
+    assert.ok(pills >= 6, "each panel has its own Y scale in pills");
+    const top = C.hbarChartSvg({ title: "top", bars: [{ label: "Kecamatan Panjang Sekali Namanya Lebih Dari", value: 9, color: C.BAR_COLORS[0], tip: "a" }, { label: "B", value: 3, color: C.OTHER_COLOR, tip: "b" }], fmt });
+    assert.strictEqual((top.match(/data-hbar=/g) || []).length, 2);
+    assert.ok(top.includes("…") && top.includes("stroke-dasharray"), "long names shortened, dashed grid");
+    const s = C.chartSeries(T(["1-2", "3+"]), { t_invalid: 1, t_unmatched: 0 }, L);
+    const mix = C.stackedBarChartSvg({ title: "mix", labels: ["Jun"], tips: ["Juni"], rows: [{ "tier:1-2": 3, "tier:3+": 1, t_invalid: 0 }], series: s, fmt, totalLabel: "Total", percent: true });
+    assert.ok(mix.includes('data-tip="Juni&#10;1-2 KG: 75% (3)"') && mix.includes(">100%<"), "100 % stacked with % and the count");
+    const folded = C.foldSmall([{ label: "A", value: 90, color: "#1" }, { label: "B", value: 8, color: "#2" }, { label: "C", value: 1, color: "#3" }, { label: "D", value: 1, color: "#4" }], 3, "Lainnya");
+    assert.deepStrictEqual(folded.map((x) => [x.label, x.value]), [["A", 90], ["B", 8], ["Lainnya", 2]], "< 3 % folded into Lainnya");
+    assert.strictEqual(C.foldSmall([{ label: "A", value: 99, color: "#1" }, { label: "B", value: 1, color: "#2" }], 3, "L").length, 2, "a single small slice stays itself");
+    const ss = C.shareSeries(folded);
+    assert.deepStrictEqual([ss.totals.s2, ss.series[2].label], [2, "Lainnya"]);
   });
   await test("nice axis scale", () => {
     assert.deepStrictEqual(C.niceScale(0), { max: 1, step: 1 });

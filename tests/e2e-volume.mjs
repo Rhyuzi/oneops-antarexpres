@@ -9,7 +9,8 @@
  * a small generated LPB .csv; everything is removed before and after, and the
  * tier setting is restored. Checks: menu entry, upload → queue → done without
  * blocking the page, the dynamic tier editor (live validation, gaps, save →
- * every month recalculated), line / bar / pie charts with hover text, pivot +
+ * every month recalculated), the chart matrix (trend / bar / donut / Tier Mix /
+ * Top-N / compare) with hover text, pivot +
  * preset + field picker, .xlsx (pivot + chart images) and .pdf exports, and
  * that no raw row (resi, sender, recipient) ever reaches the browser.
  */
@@ -212,18 +213,21 @@ async function main() {
     await shot('tiers')
   })
 
-  await test('charts: line (per month, hover text), pie (tier share), bar per tier (no field grouped)', async () => {
-    await waitFor(`(document.querySelector('[data-testid="volume-chart"][data-chart="line"] svg circle[data-tip]')?.getAttribute('data-tip') || '').startsWith('1-2 KG')`, 'line chart with the new tiers')
-    await ev(`(() => { const c = document.querySelector('[data-testid="volume-chart"] svg circle[data-tip]'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.x + 2, clientY: r.y + 2 })) })()`)
+  await test('chart matrix (Periode + tiers): trend (hover text), bar per tier, donut (tier share), Tier Mix; the rest hidden with a reason', async () => {
+    const C = (type) => `[data-testid="volume-chart"][data-chart="${type}"]`
+    await waitFor(`(document.querySelector('${C('trend')} svg circle[data-tip]')?.getAttribute('data-tip') || '').startsWith('1-2 KG')`, 'trend chart with the new tiers')
+    const types = await ev(`[...document.querySelectorAll('[data-testid="volume-chart-block"]')].map((b) => b.dataset.chart).join(',')`)
+    assert(types === 'trend,bar,donut,mix', `visible blocks: ${types}`)
+    await ev(`(() => { const c = document.querySelector('${C('trend')} svg circle[data-tip]'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.x + 2, clientY: r.y + 2 })) })()`)
     await waitFor(`/1-2 KG · November 2026 \\(2026-11\\): 1/.test(document.querySelector('[data-testid="volume-chart-tip"]')?.innerText || '')`, 'tooltip')
-    await ev(`document.querySelector('[data-chart-tab="pie"]').click()`)
-    await waitFor(`document.querySelectorAll('[data-testid="volume-chart"][data-chart="pie"] svg path[data-tip]').length === 4`, 'pie: 1-2, 8+, invalid, outside')
-    assert((await ev(`document.querySelector('[data-testid="volume-chart"] svg').textContent`)).includes('Di luar tier'), 'pie legend names the buckets')
-    await ev(`document.querySelector('[data-chart-tab="bar"]').click()`)
-    await waitFor(`document.querySelectorAll('[data-testid="volume-chart"][data-chart="bar"] svg rect[data-bar]').length === 6`, 'bar per tier: 1-2, 3, 4, 8+, invalid, outside')
-    assert((await ev(`document.querySelectorAll('[data-testid="volume-chart"] svg path[data-tip]').length`)) === 4, 'zero tiers draw no bar')
-    assert((await ev(`document.querySelector('[data-testid="volume-chart-title"]').innerText`)) === 'Jumlah resi per tier berat', 'bar title (tiers)')
-    assert(await ev(`!!document.querySelector('[data-testid="volume-chart"] svg line[stroke-dasharray]')`), 'dashed grid')
+    await waitFor(`document.querySelectorAll('${C('donut')} svg path[data-tip]').length === 4`, 'donut: 1-2, 8+, invalid, outside')
+    assert((await ev(`document.querySelector('${C('donut')} svg').textContent`)).includes('Di luar tier'), 'donut legend names the buckets')
+    assert((await ev(`document.querySelectorAll('${C('bar')} svg rect[data-bar]').length`)) === 6, 'bar per tier: 1-2, 3, 4, 8+, invalid, outside')
+    assert((await ev(`document.querySelector('[data-testid="volume-chart-block"][data-chart="bar"] [data-testid="volume-chart-title"]').innerText`)) === 'Jumlah resi per tier berat', 'bar title (tiers)')
+    assert(await ev(`!!document.querySelector('${C('bar')} svg line[stroke-dasharray]')`), 'dashed grid')
+    assert((await ev(`document.querySelectorAll('${C('mix')} svg [data-tip]').length`)) >= 4, 'Tier Mix: one segment per non-empty bucket')
+    const hidden = await ev(`document.querySelector('[data-testid="volume-chart-hidden"]')?.innerText || ''`)
+    assert(/Top-N/.test(hidden) && /Combo/.test(hidden), `hidden charts name a reason: ${hidden}`)
     await shot('charts')
   })
 
@@ -235,6 +239,11 @@ async function main() {
     await ev(`document.querySelector('[data-preset="tier_by_tujuan"]').click()`)
     await waitFor(`document.querySelector('[data-preset="tier_by_tujuan"]').getAttribute('aria-pressed') === 'true'`, 'preset chosen into the draft')
     assert(await dirty(), 'dirty after a preset')
+    // The preset replaces the chart choice too (no leftovers): Top-N / Batang / Donut / Tren, no Tier Mix.
+    const toggles = await ev(`[...document.querySelectorAll('[data-chart-toggle]')].filter((c) => c.checked).map((c) => c.dataset.chartToggle).join(',')`)
+    assert(toggles === 'trend,bar,donut,topn', `preset chart toggles: ${toggles}`)
+    assert((await ev(`document.querySelector('[data-chart-toggle="trend"]').dataset.available`)) === 'no', 'trend not possible without Periode')
+    assert(!(await ev(`document.querySelector('[data-testid="volume-preset-custom"]').getAttribute('aria-current')`)), 'not custom while the preset is untouched')
     await noCalcSince(before, 'preset')
     assert(!(await ev(`!!document.querySelector('[data-testid="volume-pivot"] th[data-col="tujuan_kota"]')`)) && (await ev(`document.querySelectorAll('[data-testid="volume-pivot-row"]').length`)) === rowsBefore, 'pivot unchanged before Terapkan')
     // Terapkan: overlay "Tunggu sebentar", the button shows "Tunggu sebentar…" and is disabled, presets disabled.
@@ -247,12 +256,29 @@ async function main() {
     assert(/Grand Total/.test(total) && /\b5\b/.test(total), `footer: ${total}`)
     await waitFor(`document.querySelectorAll('[data-testid="volume-chart"][data-chart="bar"] svg rect[data-bar]').length === 2`, 'bar chart: one bar per city')
     await idle()
+    const types = await ev(`[...document.querySelectorAll('[data-testid="volume-chart-block"]')].map((b) => b.dataset.chart).join(',')`)
+    assert(types === 'bar,donut,topn', `blocks: ${types}`)
+    assert(await ev(`!!document.querySelector('[data-testid="volume-chart"][data-chart="topn"] svg [data-hbar]')`), 'Top-N horizontal bars')
+    assert(/Periode/.test(await ev(`document.querySelector('[data-testid="volume-chart-hidden"]')?.innerText || ''`)), 'trend hidden with a note (add Periode)')
     const seen = await ev(`(() => { window.__mo.disconnect(); return window.__seen })()`)
     assert(seen.overlay && seen.button && seen.discard, `loading overlay / busy Terapkan (disabled) / nothing to discard: ${JSON.stringify(seen)}`)
     assert(calcRequests.slice(before).filter((x) => x === 'summary').length === 1 && calcRequests.slice(before).filter((x) => x === 'chart').length === 1, `double click = one request each: ${calcRequests.slice(before)}`)
-    await ev(`(() => { const c = document.querySelector('[data-testid="volume-chart"] svg rect[data-bar="0"]'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height - 4 })) })()`)
+    await ev(`(() => { const c = document.querySelector('[data-testid="volume-chart"][data-chart="bar"] svg rect[data-bar="0"]'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height - 4 })) })()`)
     await waitFor(`/Jumlah resi: \\d/.test(document.querySelector('[data-testid="volume-chart-tip"]')?.innerText || '')`, 'bar tooltip with the total')
-    assert((await ev(`document.querySelector('[data-testid="volume-chart-title"]').innerText`)).includes('Tujuan Kota'), 'bar title names the field')
+    assert((await ev(`document.querySelector('[data-testid="volume-chart-block"][data-chart="bar"] [data-testid="volume-chart-title"]').innerText`)).includes('Tujuan Kota'), 'bar title names the field')
+    // Charts only: Terapkan without a request (the data is already on screen).
+    const n = calcRequests.length
+    await ev(`document.querySelector('[data-chart-toggle="donut"]').click()`)
+    await waitFor(`document.querySelector('[data-testid="volume-preset-custom"]').getAttribute('aria-current') === 'true'`, 'a hand change releases the preset to Kustom')
+    await waitFor(`!document.querySelector('[data-testid="volume-apply"]').disabled`, 'Terapkan enabled')
+    await ev(`document.querySelector('[data-testid="volume-apply"]').click()`)
+    await waitFor(`!document.querySelector('[data-testid="volume-dirty-badge"]') && !document.querySelector('[data-testid="volume-chart-block"][data-chart="donut"]')`, 'donut hidden after Terapkan')
+    await noCalcSince(n, 'charts-only Terapkan')
+    await ev(`document.querySelector('[data-chart-toggle="donut"]').click()`)
+    await waitFor(`!document.querySelector('[data-testid="volume-apply"]').disabled`, 'Terapkan enabled')
+    await ev(`document.querySelector('[data-testid="volume-apply"]').click()`)
+    await waitFor(`!!document.querySelector('[data-testid="volume-chart-block"][data-chart="donut"]')`, 'donut back')
+    await noCalcSince(n, 'charts-only Terapkan')
   })
 
   await test('field picker: add Zona + volume metric; filter Zona = D narrows the pivot', async () => {
@@ -282,7 +308,7 @@ async function main() {
     await shot('pivot')
   })
 
-  await test('save the selection as a preset, then export .xlsx: pivot (chosen columns) + Diagram sheet with every collective chart (tiers × 3, each measure × 2)', async () => {
+  await test('save the selection as a preset, then export .xlsx: pivot (chosen columns) + Diagram sheet = the visible charts × their metric variants (Batang / Donut / Top-N × tiers, Jumlah resi, Total berat), headed per section', async () => {
     await type('[data-testid="volume-preset-name"]', 'ZZ E2E preset')
     await ev(`document.querySelector('[data-testid="volume-preset-save"]').click()`)
     await waitFor(`[...document.querySelectorAll('[data-testid="volume-saved-preset"]')].some((p) => p.innerText.includes('ZZ E2E preset'))`, 'saved preset chip')
@@ -302,11 +328,14 @@ async function main() {
     assert(JSON.stringify(group) === JSON.stringify(['Kab. Ciamis', 0, 0, 0, 1, 1, 1, 3, 30]) && wb.getWorksheet('Pivot').getRow(2).font.bold, JSON.stringify(group))
     const row = wb.getWorksheet('Pivot').getRow(3).values.slice(1)
     assert(JSON.stringify(row) === JSON.stringify(['D', 0, 0, 0, 1, 1, 1, 3, 30]), JSON.stringify(row))
-    // Tiers (line / bar / pie) + Jumlah resi (line / bar) + Total berat (line / bar).
+    // Preset charts (no Periode → no trend): Batang + Donut (Kolektif) and Top-N, each for tiers / Jumlah resi / Total berat.
     const images = wb.getWorksheet('Diagram').getImages()
-    assert(images.length === 7, `chart images: ${images.length}`)
+    assert(images.length === 9, `chart images: ${images.length}`)
+    const heads = []
+    wb.getWorksheet('Diagram').eachRow((r) => { const c = r.getCell(2); if (typeof c.value === 'string' && c.font?.size === 14) heads.push(c.value) })
+    assert(heads.includes('Kolektif') && heads.includes('Top-N'), `section headings: ${heads}`)
     const media = wb.model.media.filter((m) => m.extension === 'png')
-    assert(media.length === 7 && media.every((m) => m.buffer.readUInt32BE(16) === 1920), 'PNG at 2× (1920 px wide)')
+    assert(media.length === 9 && media.every((m) => m.buffer.readUInt32BE(16) === 1920), 'PNG at 2× (1920 px wide)')
     assert(!wb.getWorksheet('Diagram per Wilayah'), 'one wilayah: no per-wilayah sheet')
   })
 
@@ -317,7 +346,7 @@ async function main() {
     assert(/^AXCore-Volume-ZZE2EVolume-2026-11\.pdf$/.test(file), `download: ${file}`)
     const pdf = readFileSync(join(dl, file)).toString('latin1')
     assert(pdf.startsWith('%PDF-1.4') && pdf.trimEnd().endsWith('%%EOF'), 'pdf file')
-    assert((pdf.match(/\/Subtype \/Image/g) || []).length === 7 && /\/Filter \/DCTDecode/.test(pdf), 'seven JPEG charts (every collective chart)')
+    assert((pdf.match(/\/Subtype \/Image/g) || []).length === 9 && /\/Filter \/DCTDecode/.test(pdf), 'nine JPEG charts (every collective chart)')
   })
 
   await test('Kelompokkan per Wilayah + Periode: chips numbered 1. Wilayah 2. Periode; pivot = wilayah group row, months below (no repeated wilayah)', async () => {
@@ -367,12 +396,20 @@ async function main() {
     // Chart metric: Jumlah resi → line / bar only, titles follow; no request (the data has every chosen measure).
     const n = calcRequests.length
     await ev(`(() => { const s = document.querySelector('[data-testid="volume-chart-metric"]'); s.value = 'grand_total'; s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
-    await waitFor(`document.querySelectorAll('[data-chart-tab]').length === 2 && !document.querySelector('[data-chart-tab="pie"]')`, 'measure: line / bar only')
-    await ev(`document.querySelector('[data-chart-tab="bar"]').click()`)
-    await waitFor(`/^Jumlah resi per Wilayah$/i.test(document.querySelector('[data-testid="volume-chart-title"]')?.innerText || '')`, 'bar: Jumlah resi per wilayah (collective comparison)')
-    await ev(`document.querySelector('[data-chart-tab="line"]').click()`)
-    await waitFor(`/^Jumlah resi per bulan$/i.test(document.querySelector('[data-testid="volume-chart-title"]')?.innerText || '') && document.querySelectorAll('[data-testid="volume-chart"] svg polyline').length <= 1`, 'line: one measure, one panel')
+    const T = (type) => `document.querySelector('[data-testid="volume-chart-block"][data-chart="${type}"] [data-testid="volume-chart-title"]')?.innerText || ''`
+    await waitFor(`/^Jumlah resi per Wilayah$/i.test(${T('bar')})`, 'bar: Jumlah resi per wilayah (collective comparison)')
+    await waitFor(`/^Jumlah resi per bulan$/i.test(${T('trend')})`, 'trend: one measure')
+    assert(!(await ev(`!!document.querySelector('[data-testid="volume-chart"][data-chart="trend"] svg [data-anchor="mean"]')`)), 'one month: no mean anchor (the unit test covers 2+ months)')
+    assert((await ev(`document.querySelector('[data-testid="volume-chart-block"][data-chart="mix"]').dataset.metric`)) === 'tiers', 'Tier Mix stays on the tiers')
+    // Compare wilayah: one line per wilayah; Normal ↔ % share without a request.
+    assert(/perbandingan wilayah/i.test(await ev(T('compare'))), 'compare title')
+    assert((await ev(`document.querySelectorAll('[data-testid="volume-chart"][data-chart="compare"] svg circle[data-tip]').length`)) >= 2, 'compare: one series per wilayah (a point per month)')
+    await ev(`document.querySelector('[data-compare="share"]').click()`)
+    await waitFor(`/% share/.test(${T('compare')}) && document.querySelector('[data-compare="share"]').getAttribute('aria-pressed') === 'true'`, '% share mode')
+    await shot('chart-compare-share')
+    await ev(`document.querySelector('[data-compare="normal"]').click()`)
     assert(await ev(`[...document.querySelectorAll('[data-testid="volume-chart-wilayah-item"]')].every((x) => /Jumlah Resi per bulan/i.test(x.querySelector('svg')?.getAttribute('aria-label') || ''))`), 'per-wilayah charts follow the metric')
+    assert(await ev(`[...document.querySelectorAll('[data-testid="volume-chart-wilayah-item"]')].every((x) => x.querySelector('[data-testid="volume-chart-wilayah-title"]')?.innerText.toLowerCase() === ('Wilayah ' + x.dataset.wilayah + ' — Jumlah resi per bulan').toLowerCase())`), 'each per-wilayah chart names its wilayah')
     await noCalcSince(n, 'chart metric')
     await ev(`document.querySelector('[data-testid="volume-export-xlsx"]').click()`)
     let file = ''
@@ -383,10 +420,24 @@ async function main() {
     const wb = new ExcelJS.Workbook()
     await wb.xlsx.load(readFileSync(join(dl, file)))
     assert(JSON.stringify(wb.worksheets.map((w) => w.name)) === JSON.stringify(['Pivot', 'Breakdown Tier', 'Diagram', 'Diagram per Wilayah', 'Info']), wb.worksheets.map((w) => w.name).join(','))
-    assert(wb.getWorksheet('Diagram').getImages().length === 5, 'collective: tiers line / bar / pie + Jumlah resi line / bar')
+    assert(wb.getWorksheet('Diagram').getImages().length === 8, `collective: trend / bar / donut × (tiers, Jumlah resi) + Tier Mix + compare: ${wb.getWorksheet('Diagram').getImages().length}`)
+    const wilTitles = []
+    wb.getWorksheet('Diagram per Wilayah').eachRow((r) => r.eachCell((c) => { if (typeof c.value === 'string') wilTitles.push(c.value) }))
+    assert(wilTitles.some((v) => v.startsWith('Wilayah ' + W + ' — ')), `xlsx per-wilayah titles name the wilayah: ${wilTitles.slice(0, 3)}`)
     assert(wb.getWorksheet('Diagram per Wilayah').getImages().length === groups, `one image per wilayah: ${wb.getWorksheet('Diagram per Wilayah').getImages().length}`)
     const p = wb.getWorksheet('Pivot')
     assert(p.getRow(1).getCell(1).value === 'Wilayah / Periode' && p.getRow(2).font.bold && p.getRow(3).getCell(1).value === '2026-11' && p.getRow(3).getCell(2).value === 'November', 'pivot sheet: same group tree as the page')
+  })
+
+  await test('every weight tier off (draft): Tier Mix not possible, with a reason; Batalkan restores it', async () => {
+    const n = calcRequests.length
+    if (await ev(`document.querySelector('[data-metric="tiers"]').checked`)) await ev(`document.querySelector('[data-metric="tiers"]').click()`)
+    await waitFor(`document.querySelector('[data-chart-toggle="mix"]').dataset.available === 'no'`, 'mix unavailable without tiers')
+    assert(/tier/i.test(await ev(`document.querySelector('[data-chart-toggle="mix"]').closest('label').getAttribute('title') || ''`)), 'reason as tooltip')
+    assert(await ev(`document.querySelector('[data-testid="volume-preset-custom"]').getAttribute('aria-current') === 'true'`), 'released to Kustom')
+    await noCalcSince(n, 'tiers off')
+    await ev(`document.querySelector('[data-testid="volume-discard"]').click()`)
+    await waitFor(`document.querySelector('[data-chart-toggle="mix"]').dataset.available === 'yes' && !document.querySelector('[data-testid="volume-dirty-badge"]')`, 'restored')
   })
 
   await test('no raw rows in any /api/volume response (no resi, sender or recipient)', async () => {

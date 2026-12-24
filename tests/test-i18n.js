@@ -138,6 +138,8 @@ test("untranslated (identical) values are only product names / technical terms",
     "HOLD", "Fraud",
     // Volume & Tier Analyzer: LPB / tier terms used as-is in both languages.
     "Pivot", "COD", "Partner", "Stage",
+    // Volume chart matrix: chart-type names used as-is (Donut, Combo, Top-N, % share) and the wilayah domain term.
+    "Top {n} {field} — {metric}", "Normal", "% share", "Donut", "Combo", "Top-N", "Per wilayah",
   ]);
   const same = Object.keys(enLeaves).filter((k) => enLeaves[k] === idLeaves[k] && !ALLOWED.has(enLeaves[k]));
   assert.deepStrictEqual(same, [], `identical values need translation or an ALLOWED entry: ${same.join(", ")}`);

@@ -4,7 +4,7 @@
  * rechecker tokens. The browser only ever receives aggregated data.
  */
 import axios from 'axios'
-import { queryParams, type DateBasis, type JobStatus, type MetricKind, type PivotQuery, type Tier } from './volume'
+import { queryParams, type ChartType, type DateBasis, type JobStatus, type MetricKind, type PivotQuery, type Tier } from './volume'
 
 export interface VolumeScope { mode: 'all' | 'missing' | 'scoped'; wilayahId?: number; wilayahName?: string | null }
 export interface VolumeMetric { key: string; kind: MetricKind; tier?: Tier; bucket?: boolean }
@@ -16,7 +16,7 @@ export interface VolumeOptions {
   tiers: Tier[]
   tiersDefault: boolean
   defaultMetrics: string[]
-  presets: Array<{ key: string; groupBy: string[]; metrics: string[] }>
+  presets: Array<{ key: string; groupBy: string[]; metrics: string[]; charts: ChartType[] }>
   limits: { maxUploadMb: number; exportMaxRows: number; pdfMaxRows: number; maxTiers: number; concurrency: number }
 }
 export interface VolumeSnapshot {
@@ -66,7 +66,7 @@ export type PivotEntry =
   | { type: 'group'; level: number; dim: string; value: string; values: PivotRow | null; continued: boolean }
   | { type: 'row'; level: number; row: PivotRow }
 export interface PivotResult { rows: PivotRow[]; entries: PivotEntry[]; total: number; totals: PivotRow; page: number; pageSize: number }
-export interface VolumePreset { id: number; name: string; shared: boolean; owner: string | null; mine: boolean; groupBy: string[]; metrics: string[]; filters: Record<string, string[]> }
+export interface VolumePreset { id: number; name: string; shared: boolean; owner: string | null; mine: boolean; groupBy: string[]; metrics: string[]; filters: Record<string, string[]>; charts: ChartType[] }
 export interface TierState { tiers: Tier[]; isDefault: boolean; updatedAt: string | null; canManage: boolean }
 export interface ChartData {
   tiers: Tier[]
@@ -76,9 +76,13 @@ export interface ChartData {
   totals: PivotRow
   /** Every wilayah + Periode chosen: rows per wilayah × month (per-wilayah charts), else null. */
   byWilayah: PivotRow[] | null
+  /** Two fields other than Periode / Berat: rows per field 1 × field 2 (tooMany = more combinations than charted). */
+  byCross: null | { dims: string[]; rows: PivotRow[]; tooMany: boolean }
+  /** Berat chosen: resi per 1 kg bucket (to = null → "> 30") + invalid weight. */
+  byBerat: null | { bins: Array<{ key: string; from: number; to: number | null; grand_total: number }>; invalid: number }
 }
 /** A chart rasterized in the browser for the export (base64, no data: prefix). */
-export interface ChartImage { title: string; png?: string; jpeg?: string; section?: 'collective' | 'wilayah' }
+export interface ChartImage { title: string; png?: string; jpeg?: string; section?: 'collective' | 'wilayah'; group?: string }
 export type ExportFormat = 'xlsx' | 'pdf' | 'csv'
 
 export async function getVolumeOptions(): Promise<VolumeOptions> {
@@ -112,7 +116,7 @@ export async function getPivot(q: PivotQuery): Promise<PivotResult> {
 }
 export async function getChart(q: PivotQuery): Promise<ChartData> {
   const d = (await axios.get('/api/volume/chart', { params: queryParams(q) })).data
-  return { tiers: d.tiers, metrics: d.metrics, byPeriod: d.byPeriod, byCategory: d.byCategory, totals: d.totals, byWilayah: d.byWilayah || null }
+  return { tiers: d.tiers, metrics: d.metrics, byPeriod: d.byPeriod, byCategory: d.byCategory, totals: d.totals, byWilayah: d.byWilayah || null, byCross: d.byCross || null, byBerat: d.byBerat || null }
 }
 export async function getFieldValues(q: PivotQuery, dim: string, search = ''): Promise<Array<{ value: string; rows: number }>> {
   return (await axios.get('/api/volume/values', { params: { ...queryParams(q), dim, q: search } })).data.values
@@ -145,7 +149,7 @@ export async function listJobs(): Promise<VolumeJob[]> {
 export async function listPresets(): Promise<VolumePreset[]> {
   return (await axios.get('/api/volume/presets')).data.presets
 }
-export async function savePreset(p: { name: string; groupBy: string[]; metrics: string[]; filters: Record<string, string[]>; shared: boolean }): Promise<VolumePreset> {
+export async function savePreset(p: { name: string; groupBy: string[]; metrics: string[]; filters: Record<string, string[]>; charts: ChartType[]; shared: boolean }): Promise<VolumePreset> {
   return (await axios.post('/api/volume/presets', p)).data.preset
 }
 export async function deletePreset(id: number): Promise<void> {

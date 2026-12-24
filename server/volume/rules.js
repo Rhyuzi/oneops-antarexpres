@@ -67,14 +67,30 @@ const STATIC_METRIC_KEYS = STATIC_METRICS.map((m) => m.key);
 const tierKey = (tier) => `tier:${tier.id}`;
 const isTierKey = (k) => /^tier:[0-9.+-]+$/.test(String(k));
 
-/** Ready-made selections (the "Preset" part of the field picker). "tiers" = every tier bucket. */
+/**
+ * Chart types of the analyzer (src/lib/volume.ts chartMatrix decides which are
+ * available for a selection; a preset / the draft decides which are shown):
+ *   trend line per month (+ average anchor) · compare one line per wilayah (normal / % share)
+ *   bar · donut (share, < 3 % folded into "Lainnya") · combo bars + line (two panels, one X axis)
+ *   topn horizontal Top-N of a many-valued field · mix 100 % stacked tier mix
+ *   cross stacked field 1 × field 2 (Zona × Status SLA) · histogram Berat buckets · wilayah grid per wilayah
+ */
+const CHART_TYPES = Object.freeze(["trend", "compare", "bar", "donut", "combo", "topn", "mix", "cross", "histogram", "wilayah"]);
+
+/** Ready-made selections (the "Preset" part of the field picker). "tiers" = every tier bucket; charts = the charts shown. */
 const BUILTIN_PRESETS = Object.freeze([
-  { key: "tier_monthly", groupBy: ["period"], metrics: ["tiers", "grand_total"] },
-  { key: "tier_by_tujuan", groupBy: ["tujuan_kota"], metrics: ["tiers", "grand_total"] },
-  { key: "volume_by_gerai", groupBy: ["gerai_manifest"], metrics: ["grand_total", "sum_berat", "sum_berat_volume"] },
-  { key: "sla_by_zona", groupBy: ["zona", "status_sla"], metrics: ["tiers", "grand_total"] },
-  { key: "weight_distribution", groupBy: ["berat"], metrics: ["grand_total"] },
+  { key: "tier_monthly", groupBy: ["period"], metrics: ["tiers", "grand_total"], charts: ["trend", "mix", "bar", "donut", "compare", "wilayah"] },
+  { key: "tier_by_tujuan", groupBy: ["tujuan_kota"], metrics: ["tiers", "grand_total"], charts: ["topn", "bar", "donut", "trend"] },
+  { key: "volume_by_gerai", groupBy: ["gerai_manifest"], metrics: ["grand_total", "sum_berat_volume", "sum_total_biaya"], charts: ["topn", "combo"] },
+  { key: "sla_by_zona", groupBy: ["zona", "status_sla"], metrics: ["grand_total"], charts: ["cross", "bar"] },
+  { key: "weight_distribution", groupBy: ["berat"], metrics: ["tiers", "grand_total"], charts: ["bar", "donut", "mix", "histogram"] },
 ]);
+/** A chart list from a preset / request: known types only, in the fixed order; missing = every type. */
+function normalizeCharts(list) {
+  if (!Array.isArray(list)) return [...CHART_TYPES];
+  const wanted = new Set(list.map(String));
+  return CHART_TYPES.filter((t) => wanted.has(t));
+}
 
 // ---------------------------------------------------------------------------
 // Values
@@ -436,6 +452,8 @@ module.exports = {
   STATIC_METRICS,
   STATIC_METRIC_KEYS,
   BUILTIN_PRESETS,
+  CHART_TYPES,
+  normalizeCharts,
   DEFAULT_TIERS,
   tierKey,
   isTierKey,
