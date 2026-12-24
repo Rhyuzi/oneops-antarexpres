@@ -34,6 +34,7 @@ const incentiveRouter = require("./routes/incentive");
 const employeesRouter = require("./routes/employees");
 const employeeDetailPublicRouter = require("./routes/employeeDetailPublic");
 const volumeRouter = require("./routes/volume");
+const dataWarriorSourceRouter = require("./routes/dataWarriorSource");
 const { auditHealth } = require("./audit");
 
 const app = express();
@@ -105,6 +106,9 @@ app.use("/api/public/employee-detail", employeeDetailPublicRouter);
 
 // Data Warrior: module gate first, then per-route auth + folder permissions.
 app.use("/api/storage", auth.requireAuth, requirePermission("data_warrior.view"), storageRouter);
+// Data Warrior as an upload source (picker + content for in-browser readers); folder
+// permissions (can_download) are checked per file. See server/dataWarriorSource.js.
+app.use("/api/data-warrior-source", auth.requireAuth, requirePermission("data_warrior.view"), dataWarriorSourceRouter);
 // Access Management: super_admin only (hard rule).
 app.use("/api/access-management", auth.requireAuth, requireSuperAdminStrict, accessManagementRouter);
 // Account Management: module-permission gated per route.

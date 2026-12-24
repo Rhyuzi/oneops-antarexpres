@@ -55,6 +55,10 @@ const scan = require("../loader/scan");
 const router = express.Router();
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const dwSource = require("../dataWarriorSource");
+// Files from Data Warrior ({ source: "data_warrior", fileId }) are read on the server with the same checks
+// (folder permission, extension, size) and then decoded like a local upload.
+const dwFiles = dwSource.resolveBody(["template","rechecked"], { module: "loader", exts: ["xlsx","xls"], maxBytes: MAX_FILE_BYTES });
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 function fail(res, err) {
@@ -130,7 +134,7 @@ function auditSummary(report) {
 
 // --- file mode (two files) -------------------------------------------------------
 
-router.post("/process", requirePermission("loader.run"), async (req, res) => {
+router.post("/process", requirePermission("loader.run"), dwFiles, async (req, res) => {
   try {
     const body = req.body || {};
     // Wilayah + kota → Cust IDs, kodepos scope and sender columns, all from
@@ -228,7 +232,7 @@ async function runPrecheck(body, ctx = null) {
   return { template, table, wilayah, lookupData, precheck, ctx: context };
 }
 
-router.post("/precheck", requirePermission("loader.run"), async (req, res) => {
+router.post("/precheck", requirePermission("loader.run"), dwFiles, async (req, res) => {
   try {
     const { precheck } = await runPrecheck(req.body || {});
     return res.json({ ok: true, precheck });
@@ -239,7 +243,7 @@ router.post("/precheck", requirePermission("loader.run"), async (req, res) => {
 
 // --- API mode jobs ---------------------------------------------------------------------
 
-router.post("/jobs", requirePermission("loader.run"), requirePermission("loader.recheck"), async (req, res) => {
+router.post("/jobs", requirePermission("loader.run"), requirePermission("loader.recheck"), dwFiles, async (req, res) => {
   try {
     const body = req.body || {};
     const ctx = await wilayahMaster.resolveLoaderContext(body);

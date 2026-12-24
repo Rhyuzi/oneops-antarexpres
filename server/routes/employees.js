@@ -41,6 +41,10 @@ const { EmployeeError } = require("../employees/rules");
 
 const router = express.Router();
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const dwSource = require("../dataWarriorSource");
+// Files from Data Warrior ({ source: "data_warrior", fileId }) are read on the server with the same checks
+// (folder permission, extension, size) and then decoded like a local upload.
+const dwFile = dwSource.resolveBody("file", { module: "employee", exts: ["xlsx","xls","csv"], maxBytes: MAX_FILE_BYTES });
 
 const can = (req, key) => Boolean(req.user && ((req.user.roles || []).includes("super_admin") || (req.user.permissions && req.user.permissions.has(key))));
 
@@ -213,7 +217,7 @@ router.get("/payment-recap", requirePermission("employee.payment_recap"), async 
   }
 });
 
-router.post("/bulk/preview", requirePermission("employee.create"), async (req, res) => {
+router.post("/bulk/preview", requirePermission("employee.create"), dwFile, async (req, res) => {
   try {
     const createMissing = createMissingOf(req);
     const file = decodeFile((req.body || {}).file);
@@ -223,7 +227,7 @@ router.post("/bulk/preview", requirePermission("employee.create"), async (req, r
   }
 });
 
-router.post("/bulk/commit", requirePermission("employee.create"), async (req, res) => {
+router.post("/bulk/commit", requirePermission("employee.create"), dwFile, async (req, res) => {
   try {
     const createMissing = createMissingOf(req);
     const file = decodeFile((req.body || {}).file);

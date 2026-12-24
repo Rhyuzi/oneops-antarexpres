@@ -12,6 +12,14 @@ import { t, type MessageKey, type MessageParams } from './index'
 import { en } from './locales/en'
 
 const EXACT: Record<string, MessageKey> = {
+  // Data Warrior as an upload source (server/dataWarriorSource.js)
+  'Choose a file from Data Warrior': 'errors.server.dwFileRequired',
+  'The Data Warrior file no longer exists': 'errors.server.dwNotFound',
+  'You do not have access to this Data Warrior file': 'errors.server.dwForbidden',
+  'You do not have access to this Data Warrior folder': 'errors.server.dwFolderForbidden',
+  'Data Warrior storage is not available right now. Try again': 'errors.server.dwUnavailable',
+  'The Data Warrior file is empty': 'errors.server.dwEmpty',
+  'The Data Warrior files could not be loaded': 'errors.server.dwListFailed',
   // Volume, Tier & Custom Data Analyzer (server/volume, server/routes/volume.js)
   'The volume analyzer is not installed. Run database/migrations/032_volume_analyzer.sql': 'errors.server.volNotInstalled',
   'The job no longer exists': 'errors.server.volJobNotFound',
@@ -318,6 +326,9 @@ const EXACT: Record<string, MessageKey> = {
 type Pattern = { re: RegExp; key: MessageKey; params: (m: RegExpMatchArray) => MessageParams }
 
 const PATTERNS: Pattern[] = [
+  // Data Warrior as an upload source
+  { re: /^This module accepts (.+) files$/, key: 'errors.server.dwType', params: (m) => ({ exts: m[1] }) },
+  { re: /^The Data Warrior file is larger than (\d+) MB$/, key: 'errors.server.dwTooLarge', params: (m) => ({ mb: m[1] }) },
   // Volume analyzer
   { re: /^At most (\d+) tiers$/, key: 'errors.server.volTiersTooMany', params: (m) => ({ max: m[1] }) },
   { re: /^Tiers (.+) and (.+) overlap$/, key: 'errors.server.volTiersOverlap', params: (m) => ({ a: m[1], b: m[2] }) },

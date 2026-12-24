@@ -2,7 +2,9 @@
 import { computed, reactive, ref } from 'vue'
 import { FileUp, Plus, RotateCcw, Trash2, X } from 'lucide-vue-next'
 import LoadingButton from '../LoadingButton.vue'
-import { fileToPayload } from '../../lib/loaderApi'
+import { toUploadPayload, type PickedFile } from '../../lib/dataWarriorSource'
+import FileSourceButton from '../../components/upload/FileSourceButton.vue'
+import FileSourceSummary from '../../components/upload/FileSourceSummary.vue'
 import {
   importIncentiveSettings,
   saveIncentiveSettings,
@@ -96,12 +98,14 @@ function resetMatrix(): void {
   form.matrix = matrixForm(props.settings.defaults)
 }
 
-const fileInput = ref<HTMLInputElement | null>(null)
-const importAction = useAsyncAction(async (file: File) => {
+/** Last imported file (source badge next to the notice). */
+const lastImport = ref<PickedFile | null>(null)
+const importAction = useAsyncAction(async (file: PickedFile) => {
   error.value = ''
   notice.value = ''
+  lastImport.value = file
   try {
-    const p = await importIncentiveSettings(await fileToPayload(file))
+    const p = await importIncentiveSettings(await toUploadPayload(file))
     form.coordinators = p.coordinators.map((c) => ({ name: c.name, t1: toPct(c.tier1_min), a1: c.tier1_amount, t2: toPct(c.tier2_min), a2: c.tier2_amount, hub_ids: c.hub_ids }))
     form.asscord = new Set(p.asscordHubIds)
     for (const a of p.areas) form.schemes[a.wilayah_id] = a.scheme
@@ -110,12 +114,6 @@ const importAction = useAsyncAction(async (file: File) => {
     error.value = apiErrorMessage(err, 'incentive.settingsFailed')
   }
 })
-function pickImport(e: Event): void {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (file) void importAction.run(file)
-}
 
 const save = useAsyncAction(async () => {
   error.value = ''
@@ -150,10 +148,19 @@ const save = useAsyncAction(async () => {
       <div class="flex items-center gap-3 border-b border-slate-200 px-5 py-3.5">
         <p class="flex-1 font-semibold text-slate-900">{{ t('incentive.st.title') }}</p>
         <template v-if="!readOnly">
-          <LoadingButton class="btn btn-secondary px-3 py-1.5 text-sm" :loading-text="t('incentive.st.importing')" :loading="importAction.pending" data-testid="incentive-import" @click="fileInput?.click()">
+          <FileSourceButton
+            accept=".xlsx,.xls"
+            :max-mb="10"
+            button-class="btn btn-secondary px-3 py-1.5 text-sm"
+            :loading="importAction.pending"
+            :loading-text="t('incentive.st.importing')"
+            testid="incentive-import"
+            input-testid="incentive-import-input"
+            @pick="(f) => importAction.run(f)"
+            @problem="(m) => (error = m)"
+          >
             <FileUp :size="15" /> {{ t('incentive.st.import') }}
-          </LoadingButton>
-          <input ref="fileInput" type="file" accept=".xlsx,.xls" class="hidden" data-testid="incentive-import-input" @change="pickImport" />
+          </FileSourceButton>
         </template>
         <button type="button" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100" :aria-label="t('common.close')" @click="emit('close')"><X :size="18" /></button>
       </div>
@@ -163,6 +170,7 @@ const save = useAsyncAction(async () => {
       <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="incentive-settings-body">
       <fieldset class="min-w-0 space-y-6 p-5" :disabled="readOnly">
         <p v-if="readOnly" class="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">{{ t('incentive.st.readOnly') }}</p>
+        <FileSourceSummary v-if="notice && lastImport" :picked="lastImport" :switches="false" />
         <p v-if="notice" class="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800" data-testid="incentive-import-notice">{{ notice }}</p>
 
         <!-- Scheme per wilayah -->

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { FilePayload } from './loaderApi'
+import type { UploadPayload as FilePayload } from './loaderApi'
 
 /** Insentif (KPI Subcon → INSENTIF workbook) — API client. */
 

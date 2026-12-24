@@ -10,7 +10,8 @@
  *   GET    /tiers                            the weight tier list (dynamic, e.g. 1-2, 3, 8+)
  *   PUT    /tiers  volume.manage_tiers       { tiers: ["1-2", "3", "8+"] } — validated (format, > 0, no overlap);
  *                                            applies at once to every stored month (no reprocessing)
- *   GET    /snapshots?wilayahId&periodFrom&periodTo    stored months with their tier breakdown
+ *   GET    /snapshots?wilayahId&periodFrom&periodTo&sort&dir&page&pageSize
+ *                                                     stored months with their tier breakdown (paged)
  *   GET    /summary?periodFrom&periodTo&wilayahId&groupBy&metrics&filters&sort&dir&page&pageSize
  *          aggregated pivot page (≤ 200 rows) + totals — never raw rows
  *   GET    /chart?…same query…               chart data: tier buckets per month, per first field (top 12 +
@@ -41,6 +42,7 @@ const tierStore = require("../volume/tiers");
 const { detectFormat } = require("../volume/reader");
 const { toCsv, buildXlsx, buildPdfReport, pngSize } = require("../volume/export");
 const { jpegInfo } = require("../volume/pdf");
+const dwSource = require("../dataWarriorSource");
 const { VolumeError, normalizeQuery, metricCatalog, tierBucketKeys, defaultMetrics } = require("../volume/query");
 const { DIMENSIONS, BUILTIN_PRESETS, MAX_TIERS, tiersText } = require("../volume/rules");
 
@@ -105,9 +107,9 @@ const cleanName = (v, fallback) => String(v || fallback).replace(/[\\/\r\n\t"]/g
  * Stream the request body to a temp file (no buffering of the file in memory),
  * refusing it past maxBytes. Resolves { path, size, head }.
  */
-function receiveFile(req, maxBytes) {
+function receiveFile(req, maxBytes, declaredSize) {
   return new Promise((resolve, reject) => {
-    const declared = Number(req.headers["content-length"]);
+    const declared = declaredSize !== undefined ? Number(declaredSize) : Number(req.headers && req.headers["content-length"]);
     if (Number.isFinite(declared) && declared > maxBytes) {
       reject(new VolumeError(`The file is larger than ${Math.round(maxBytes / MB)} MB.`, "VOLUME_FILE_TOO_LARGE", 413, { maxMb: Math.round(maxBytes / MB) }));
       req.resume();
@@ -124,7 +126,7 @@ function receiveFile(req, maxBytes) {
       req.unpipe(out);
       out.destroy();
       queue.removeFile(target);
-      req.resume();
+      if (typeof req.resume === "function") req.resume();
       reject(err);
     };
     req.on("data", (chunk) => {
@@ -227,7 +229,18 @@ router.get("/snapshots", wrap(async (req, res) => {
   if (scope.mode === "scoped") wilayahId = scope.wilayahId;
   const ok = (p) => (p && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(p)) ? String(p) : null);
   const { tiers } = await tierStore.getTiers();
-  res.json({ ok: true, snapshots: await store.listSnapshots({ wilayahId, periodFrom: ok(req.query.periodFrom), periodTo: ok(req.query.periodTo) }, tiers) });
+  const out = await store.listSnapshots(
+    {
+      wilayahId,
+      periodFrom: ok(req.query.periodFrom),
+      periodTo: ok(req.query.periodTo),
+      sort: ["period", "wilayah", "total"].includes(req.query.sort) ? req.query.sort : "period",
+      dir: req.query.dir === "asc" ? "asc" : "desc",
+    },
+    tiers,
+    { page: req.query.page, pageSize: req.query.pageSize }
+  );
+  res.json({ ok: true, ...out });
 }));
 
 router.get("/summary", wrap(async (req, res) => {
@@ -285,7 +298,9 @@ router.post("/export", requirePermission("volume.export"), exportJson, wrap(asyn
   const wilayah = q.wilayahId ? await store.getWilayah(q.wilayahId) : null;
   const range = q.periodFrom === q.periodTo ? q.periodFrom : `${q.periodFrom}_${q.periodTo}`;
   const name = `AXCore-Volume-${wilayah ? wilayah.name.replace(/[^A-Za-z0-9]+/g, "") : "Semua"}-${range}.${format}`;
-  const ctx = { lang, user: req.user.username, wilayahName: wilayah ? wilayah.name : null, tiers, charts };
+  // The monthly tier breakdown of the same wilayah + months (.xlsx sheet "Breakdown Tier").
+  const breakdown = format === "xlsx" ? (await store.listSnapshots({ wilayahId: q.wilayahId, periodFrom: q.periodFrom, periodTo: q.periodTo }, tiers)).snapshots : [];
+  const ctx = { lang, user: req.user.username, wilayahName: wilayah ? wilayah.name : null, tiers, charts, breakdown };
   let body;
   if (format === "csv") body = toCsv(q, rows, lang, tiers);
   else if (format === "pdf") body = buildPdfReport(q, rows, totals, { ...ctx, maxRows: config.volume.pdfMaxRows });
@@ -326,6 +341,35 @@ router.post("/uploads", requirePermission("volume.upload"), wrap(async (req, res
   const fileName = cleanName(req.query.fileName, "LPB.xlsx");
   if (queue.queueFull()) throw new VolumeError("The processing queue is full. Try again in a few minutes.", "VOLUME_QUEUE_FULL", 429);
   const file = await receiveFile(req, config.volume.maxUploadMb * MB);
+  await queueUpload(req, res, { wilayah, dateBasis, fileName, file, source: { source: "local" } });
+}));
+
+/**
+ * LPB from Data Warrior: { fileId, wilayahId, dateBasis } (JSON). The file is
+ * checked like a download (folder can_download, .xlsx / .csv, ≤ the upload
+ * limit) and streamed from storage straight to the temp file — never held in
+ * memory — then queued exactly like a local upload.
+ */
+router.post("/uploads/data-warrior", requirePermission("volume.upload"), express.json({ limit: "16kb" }), wrap(async (req, res) => {
+  const body = req.body || {};
+  const wilayah = await writableWilayah(req, body.wilayahId);
+  const dateBasis = body.dateBasis === "manifest" ? "manifest" : "transaksi";
+  if (queue.queueFull()) throw new VolumeError("The processing queue is full. Try again in a few minutes.", "VOLUME_QUEUE_FULL", 429);
+  let ref;
+  try {
+    ref = await dwSource.streamReference(req, { source: "data_warrior", fileId: body.fileId }, { module: "volume", exts: ["xlsx", "csv"], maxBytes: config.volume.maxUploadMb * MB });
+  } catch (err) {
+    if (err instanceof dwSource.SourceError) return dwSource.fail(res, err);
+    throw err;
+  }
+  const fileName = cleanName(ref.name, "LPB.xlsx");
+  const file = await receiveFile(ref.stream, config.volume.maxUploadMb * MB, ref.size);
+  req.fileSources = { file: { source: "data_warrior", file_id: Number(ref.file.id), file_name: fileName } };
+  await queueUpload(req, res, { wilayah, dateBasis, fileName, file, source: { source: "data_warrior", file_id: Number(ref.file.id) } });
+}));
+
+/** Shared tail of both upload routes: format check, enqueue, audit, 202. */
+async function queueUpload(req, res, { wilayah, dateBasis, fileName, file, source }) {
   const format = detectFormat(fileName, file.head);
   if (!format) {
     queue.removeFile(file.path);
@@ -347,10 +391,10 @@ router.post("/uploads", requirePermission("volume.upload"), wrap(async (req, res
     action: "volume.upload_queued",
     entityType: "volume_job",
     entityId: job.publicId,
-    metadata: { file_name: fileName, file_size: file.size, format, wilayah: wilayah.name, date_basis: dateBasis },
+    metadata: { file_name: fileName, file_size: file.size, format, wilayah: wilayah.name, date_basis: dateBasis, source: source.source, ...(source.file_id ? { data_warrior_file_id: source.file_id } : {}) },
   });
   res.status(202).json({ ok: true, job: queue.view(job) });
-}));
+}
 
 router.get("/jobs", wrap(async (req, res) => {
   res.json({ ok: true, jobs: await queue.listJobs(req.user.id, { all: isSuperAdmin(req) }) });

@@ -22,6 +22,10 @@ const { buildWorkbook, fileName } = require("../incentive/workbook");
 
 const router = express.Router();
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const dwSource = require("../dataWarriorSource");
+// Files from Data Warrior ({ source: "data_warrior", fileId }) are read on the server with the same checks
+// (folder permission, extension, size) and then decoded like a local upload.
+const dwFile = dwSource.resolveBody("file", { module: "incentive", exts: ["xlsx","xls"], maxBytes: MAX_FILE_BYTES });
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 function fail(res, err) {
@@ -90,7 +94,7 @@ router.put("/settings", requirePermission("incentive.manage_settings"), async (r
   }
 });
 
-router.post("/settings/import", requirePermission("incentive.manage_settings"), async (req, res) => {
+router.post("/settings/import", requirePermission("incentive.manage_settings"), dwFile, async (req, res) => {
   try {
     const file = decodeFile((req.body || {}).file);
     return res.json({ ok: true, proposal: await svc.importProposal(file.buffer) });
@@ -99,7 +103,7 @@ router.post("/settings/import", requirePermission("incentive.manage_settings"), 
   }
 });
 
-router.post("/calculate", async (req, res) => {
+router.post("/calculate", dwFile, async (req, res) => {
   try {
     const file = decodeFile((req.body || {}).file);
     const { result } = await svc.run(file.buffer, { period: period(req.body) });
@@ -110,7 +114,7 @@ router.post("/calculate", async (req, res) => {
   }
 });
 
-router.post("/export", requirePermission("incentive.export"), async (req, res) => {
+router.post("/export", requirePermission("incentive.export"), dwFile, async (req, res) => {
   try {
     const file = decodeFile((req.body || {}).file);
     const { kpi, result, matrix } = await svc.run(file.buffer, { period: period(req.body) });

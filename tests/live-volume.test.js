@@ -296,6 +296,17 @@ async function main() {
       const snaps = await snapshotsOf();
       assert.deepStrictEqual(snaps.map((s) => [s.period, s.total]), [["2026-12", 1], ["2026-11", 2]], "December untouched, November = the last file only");
       assert.deepStrictEqual(snaps[1].tiers, { "tier:1-2": 1, "tier:3": 0, "tier:4": 0, "tier:8+": 1, t_invalid: 0, t_unmatched: 0 });
+      // Breakdown pagination: page size 1 → 2 pages, newest first; the month range narrows it.
+      const p1 = (await request("GET", `/api/volume/snapshots?wilayahId=${wId}&page=1&pageSize=1`)).json;
+      const p2 = (await request("GET", `/api/volume/snapshots?wilayahId=${wId}&page=2&pageSize=1`)).json;
+      assert.deepStrictEqual([p1.total, p1.pageSize, p1.snapshots.map((x) => x.period), p2.page, p2.snapshots.map((x) => x.period)], [2, 1, ["2026-12"], 2, ["2026-11"]]);
+      const far = (await request("GET", `/api/volume/snapshots?wilayahId=${wId}&page=9&pageSize=1`)).json;
+      assert.deepStrictEqual([far.page, far.snapshots.map((x) => x.period)], [2, ["2026-11"]], "a page past the end → the last page");
+      const asc = (await request("GET", `/api/volume/snapshots?wilayahId=${wId}&sort=period&dir=asc&page=1&pageSize=1`)).json;
+      const byTotal = (await request("GET", `/api/volume/snapshots?wilayahId=${wId}&sort=total&dir=desc&page=2&pageSize=1`)).json;
+      assert.deepStrictEqual([asc.snapshots.map((x) => x.period), byTotal.snapshots.map((x) => x.period)], [["2026-11"], ["2026-12"]], "sort kept across pages");
+      const nov = (await request("GET", `/api/volume/snapshots?wilayahId=${wId}&periodFrom=2026-11&periodTo=2026-11`)).json;
+      assert.deepStrictEqual([nov.total, nov.snapshots.map((x) => x.period)], [1, ["2026-11"]], "month range");
       const [{ n }] = await query("SELECT COUNT(*) AS n FROM volume_snapshots WHERE wilayah_id = ? AND period = '2026-11'", [wId]);
       assert.strictEqual(Number(n), 1);
       const r = await summary({ periodFrom: "2026-11", wilayahId: wId, groupBy: "" });
@@ -365,7 +376,7 @@ async function main() {
       const r = await request("POST", "/api/volume/export", { json: { periodFrom: "2026-11", periodTo: "2026-12", wilayahId: wId, groupBy: ["period"], metrics: ["tier:1-2", "grand_total"], format: "csv", lang: "id" } });
       assert.strictEqual(r.status, 200, r.buf.toString());
       assert.ok(/attachment; filename="AXCore-Volume-ZZVolume.*-2026-11_2026-12\.csv"/.test(r.headers["content-disposition"]), r.headers["content-disposition"]);
-      assert.deepStrictEqual(r.buf.toString("utf8").replace(/^\ufeff/, "").trim().split("\r\n"), ["Periode,1-2 KG,Jumlah Resi", "2026-11,1,2", "2026-12,0,1"]);
+      assert.deepStrictEqual(r.buf.toString("utf8").replace(/^\ufeff/, "").trim().split("\r\n"), ["Periode,Nama Bulan,1-2 KG,Jumlah Resi", "2026-11,November,1,2", "2026-12,Desember,0,1"]);
       const a = await lastAudit("volume.exported");
       assert.deepStrictEqual([a.details.format, a.details.rows, a.details.charts, a.details.group_by, a.details.metrics, a.details.tiers], ["csv", 2, 0, ["period"], ["tier:1-2", "grand_total"], "1-2, 3, 4, 8+"]);
     });
@@ -380,11 +391,14 @@ async function main() {
       assert.ok(/\.xlsx"$/.test(r.headers["content-disposition"]));
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(r.buf);
-      assert.deepStrictEqual(wb.worksheets.map((w) => w.name), ["Pivot", "Charts", "Info"]);
+      assert.deepStrictEqual(wb.worksheets.map((w) => w.name), ["Pivot", "Tier breakdown", "Charts", "Info"]);
       const ws = wb.getWorksheet("Pivot");
-      assert.deepStrictEqual(ws.getRow(1).values.slice(1), ["Period", "Destination city", "1-2 KG", "3 KG", "4 KG", "8+ KG", "Invalid weight (<=0 / empty)", "Outside the tiers", "Resi count"]);
-      assert.deepStrictEqual(ws.getRow(2).values.slice(1), ["2026-11", "Kota Tasikmalaya", 1, 0, 0, 1, 0, 0, 2]);
-      assert.deepStrictEqual(ws.getRow(4).values.slice(1), ["Grand Total", "", 1, 0, 0, 1, 0, 1, 3]);
+      assert.deepStrictEqual(ws.getRow(1).values.slice(1), ["Period", "Month", "Destination city", "1-2 KG", "3 KG", "4 KG", "8+ KG", "Invalid weight (<=0 / empty)", "Outside the tiers", "Resi count"]);
+      assert.deepStrictEqual(ws.getRow(2).values.slice(1), ["2026-11", "November", "Kota Tasikmalaya", 1, 0, 0, 1, 0, 0, 2]);
+      assert.deepStrictEqual(ws.getRow(4).values.slice(1), ["Grand Total", "", "", 1, 0, 0, 1, 0, 1, 3]);
+      // The monthly breakdown of the same wilayah + months, newest first, with the month names.
+      const bt = wb.getWorksheet("Tier breakdown");
+      assert.deepStrictEqual([bt.getRow(2).getCell(1).value, bt.getRow(2).getCell(2).value, bt.getRow(3).getCell(1).value, bt.getRow(3).getCell(2).value], ["2026-12", "December", "2026-11", "November"]);
       assert.strictEqual(wb.getWorksheet("Charts").getImages().length, 2);
       const a = await lastAudit("volume.exported");
       assert.deepStrictEqual([a.details.format, a.details.charts, a.details.chart_titles], ["xlsx", 2, ["Resi per tier per month", "Tier share"]]);

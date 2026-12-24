@@ -3,7 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { Calculator, Download, FileSpreadsheet, Settings2 } from 'lucide-vue-next'
 import LoadingButton from '../components/LoadingButton.vue'
 import IncentiveSettingsDialog from '../components/incentive/IncentiveSettingsDialog.vue'
-import { fileToPayload, type FilePayload } from '../lib/loaderApi'
+import type { UploadPayload } from '../lib/loaderApi'
+import { toUploadPayload, type PickedFile } from '../lib/dataWarriorSource'
+import FileSourceButton from '../components/upload/FileSourceButton.vue'
+import FileSourceSummary from '../components/upload/FileSourceSummary.vue'
 import {
   calculateIncentive,
   exportIncentive,
@@ -26,15 +29,15 @@ import { apiErrorMessage } from '../i18n/systemMessages'
  */
 const settings = ref<IncentiveSettings | null>(null)
 const settingsOpen = ref(false)
-const file = ref<File | null>(null)
-const payload = ref<FilePayload | null>(null)
+const file = ref<PickedFile | null>(null)
+const payload = ref<UploadPayload | null>(null)
 const period = ref('')
 const result = ref<IncentiveResult | null>(null)
 const outName = ref('')
 const error = ref('')
 const message = ref('')
 const tab = ref('insentif')
-const input = ref<HTMLInputElement | null>(null)
+const sourceButton = ref<InstanceType<typeof FileSourceButton> | null>(null)
 
 const pct = (v: number | null | undefined): string => percent(v, intlLocale())
 
@@ -47,13 +50,10 @@ async function loadSettings(): Promise<void> {
 }
 onMounted(loadSettings)
 
-async function pick(e: Event): Promise<void> {
-  const el = e.target as HTMLInputElement
-  const f = el.files?.[0]
-  el.value = ''
-  if (!f) return
+/** KPI file from the computer or from Data Warrior (the server reads a Data Warrior file itself). */
+async function pick(f: PickedFile): Promise<void> {
   file.value = f
-  payload.value = await fileToPayload(f)
+  payload.value = await toUploadPayload(f)
   result.value = null
   message.value = ''
   error.value = ''
@@ -150,14 +150,26 @@ const tierClass = (tier: number): string => (tier === 1 ? 'bg-emerald-50 text-em
       <div class="grid gap-4 md:grid-cols-[1fr_16rem_auto] md:items-end">
         <div>
           <span class="label">{{ t('incentive.file') }}</span>
-          <button type="button" class="flex w-full items-center gap-3 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-left hover:border-brand-400 hover:bg-brand-50/40" data-testid="incentive-file-btn" @click="input?.click()">
+          <FileSourceButton
+            ref="sourceButton"
+            class="flex w-full"
+            plain
+            accept=".xlsx,.xls"
+            :max-mb="10"
+            button-class="flex w-full items-center gap-3 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-left hover:border-brand-400 hover:bg-brand-50/40"
+            :disabled="calc.pending"
+            testid="incentive-file-btn"
+            input-testid="incentive-file"
+            @pick="pick"
+            @problem="(m) => (error = m)"
+          >
             <FileSpreadsheet :size="20" class="shrink-0 text-emerald-600" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-sm font-medium text-slate-800" data-testid="incentive-file-name">{{ file ? file.name : t('incentive.chooseFile') }}</span>
               <span class="block text-xs text-slate-500">{{ t('incentive.fileHint') }}</span>
             </span>
-          </button>
-          <input ref="input" type="file" accept=".xlsx,.xls" class="hidden" data-testid="incentive-file" @change="pick" />
+          </FileSourceButton>
+          <div v-if="file" class="mt-2"><FileSourceSummary :picked="file" :busy="calc.pending" @switch-local="sourceButton?.openLocal()" @switch-dw="sourceButton?.openDataWarrior()" /></div>
         </div>
         <div>
           <label class="label" for="incentive-period">{{ t('incentive.period') }}</label>

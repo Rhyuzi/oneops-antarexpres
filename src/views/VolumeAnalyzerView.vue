@@ -17,7 +17,11 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
+  AlertCircle,
   BarChart3,
+  Calculator,
+  CalendarRange,
+  CheckCircle2,
   Loader2,
   Download,
   Filter,
@@ -36,6 +40,8 @@ import {
   X,
 } from 'lucide-vue-next'
 import LoadingButton from '../components/LoadingButton.vue'
+import FileSourceZone from '../components/upload/FileSourceZone.vue'
+import type { PickedFile } from '../lib/dataWarriorSource'
 import { useAsyncAction } from '../composables/useAsyncAction'
 import { authStore } from '../stores/auth'
 import { formatDate, formatDateTime, formatNumber, locale, t, type MessageKey } from '../i18n'
@@ -45,6 +51,8 @@ import {
   expandMetrics,
   formatBytes,
   jobActive,
+  monthName,
+  orderGroupBy,
   periodOf,
   periodRangeProblem,
   tierBucketKeys,
@@ -54,6 +62,7 @@ import {
   toggleMetric,
   uploadProblem,
   validateTiers,
+  wilayahGrouped,
   MAX_GROUP_BY,
   type DateBasis,
   type PivotQuery,
@@ -74,6 +83,7 @@ import {
   savePreset,
   saveTiers,
   uploadLpb,
+  uploadLpbFromDataWarrior,
   type ChartData,
   type ChartImage,
   type ExportFormat,
@@ -82,6 +92,7 @@ import {
   type VolumeJob,
   type VolumeOptions,
   type VolumePreset,
+  type SnapshotSort,
   type VolumeSnapshot,
 } from '../lib/volumeApi'
 import { barChartSvg, categoryBars, chartSeries, lineChartSvg, pieChartSvg, tierBars, seriesValue, svgSize, TIER_RAMP, type ChartLabels, type ChartSeries, type Row } from '../lib/volumeChart'
@@ -111,7 +122,7 @@ function metricLabel(key: string): string {
   }
   return t(`volume.metrics.${key}` as MessageKey)
 }
-const fieldLabel = (key: string): string => (metricOrder.value.includes(key) ? metricLabel(key) : dimLabel(key))
+const fieldLabel = (key: string): string => (key === 'period_name' ? t('volume.monthName') : metricOrder.value.includes(key) ? metricLabel(key) : dimLabel(key))
 
 // ---------------------------------------------------------------------------
 // Pivot state
@@ -130,13 +141,116 @@ const page = ref(1)
 const pageSize = 50
 const rangeProblem = computed(() => periodRangeProblem(periodFrom.value, periodTo.value))
 
-const query = computed<PivotQuery>(() => ({
+// ---------------------------------------------------------------------------
+// Gate: nothing is calculated until a wilayah + month range is chosen in the
+// start panel and "Tampilkan Analisis" is pressed (the page then shows the
+// breakdown, pivot, picker and charts for that choice). The last choice is
+// pre-filled (this tab only), never loaded automatically.
+// ---------------------------------------------------------------------------
+
+const GATE_KEY = 'axcore.volume.gate'
+const started = ref(false)
+/** '' = not chosen yet, 'all' = every wilayah, else a wilayah id. */
+const gateWilayah = ref('')
+const gateFrom = ref(addMonths(thisMonth, -2))
+const gateTo = ref(thisMonth)
+type GateProblem = 'volume.gateWilayahRequired' | NonNullable<ReturnType<typeof periodRangeProblem>>
+const gateProblem = computed<GateProblem | null>(() => {
+  if (!locked.value && !gateWilayah.value) return 'volume.gateWilayahRequired'
+  return periodRangeProblem(gateFrom.value, gateTo.value)
+})
+function readGate(): void {
+  try {
+    const g = JSON.parse(sessionStorage.getItem(GATE_KEY) || 'null') as { w?: string; from?: string; to?: string } | null
+    if (!g) return
+    if (g.w === 'all' || options.value?.wilayah.some((w) => String(w.id) === g.w)) gateWilayah.value = g.w || ''
+    if (g.from && g.to && !periodRangeProblem(g.from, g.to)) {
+      gateFrom.value = g.from
+      gateTo.value = g.to
+    }
+  } catch {
+    /* no saved choice */
+  }
+}
+/** Tampilkan Analisis: the gate choice becomes the draft AND the applied config, then everything loads once. */
+async function startAnalysis(): Promise<void> {
+  if (gateProblem.value || !options.value || scopeMissing.value) return
+  wilayahId.value = locked.value ? options.value.scope.wilayahId || null : gateWilayah.value === 'all' ? null : Number(gateWilayah.value)
+  periodFrom.value = gateFrom.value
+  periodTo.value = gateTo.value
+  try {
+    sessionStorage.setItem(GATE_KEY, JSON.stringify({ w: gateWilayah.value, from: gateFrom.value, to: gateTo.value }))
+  } catch {
+    /* storage off */
+  }
+  applied.value = snapshotDraft()
+  started.value = true
+  page.value = 1
+  snapPage.value = 1
+  markPending('apply')
+  await Promise.all([loadPivot(), loadChart(), loadSnapshots()])
+}
+
+// ---------------------------------------------------------------------------
+// Draft vs applied: the controls above (wilayah, period, preset, fields,
+// metrics incl. KG tiers, filters) only edit a DRAFT. Nothing is requested
+// until "Terapkan & Hitung"; the pivot, the charts, the monthly overview and
+// the exports always use the APPLIED configuration (what is on screen).
+// Sort and paging act on the applied result directly. Exceptions that reload
+// the applied configuration by themselves: the first load of the page, a
+// finished upload job and a saved tier set (its own Simpan button).
+// ---------------------------------------------------------------------------
+
+interface AnalysisConfig {
+  periodFrom: string
+  periodTo: string
+  wilayahId: number | null
+  groupBy: string[]
+  metrics: string[]
+  filters: Record<string, string[]>
+}
+const snapshotDraft = (): AnalysisConfig => ({
   periodFrom: periodFrom.value,
   periodTo: periodTo.value,
   wilayahId: wilayahId.value,
-  groupBy: groupBy.value,
-  metrics: metrics.value,
-  filters: filters.value,
+  groupBy: orderGroupBy([...groupBy.value]),
+  metrics: [...metrics.value],
+  filters: Object.fromEntries(Object.entries(filters.value).map(([k, v]) => [k, [...v]])),
+})
+const applied = ref<AnalysisConfig>(snapshotDraft())
+/** Same config? (filter values compared as sets, keys order-free). */
+function sameConfig(a: AnalysisConfig, b: AnalysisConfig): boolean {
+  const norm = (c: AnalysisConfig): string =>
+    JSON.stringify([
+      c.periodFrom,
+      c.periodTo,
+      c.wilayahId,
+      c.groupBy,
+      c.metrics,
+      Object.keys(c.filters)
+        .filter((k) => c.filters[k].length)
+        .sort()
+        .map((k) => [k, [...c.filters[k]].sort()]),
+    ])
+  return norm(a) === norm(b)
+}
+const draftDirty = computed(() => !sameConfig(snapshotDraft(), applied.value))
+const canApply = computed(() => Boolean(options.value) && !scopeMissing.value && !rangeProblem.value && metrics.value.length > 0)
+/**
+ * Terapkan is blocked while the SAME config is still calculating (no double
+ * request) and during a tier save. A changed draft may be applied while an
+ * older calculation runs: the new one supersedes it (stale answers ignored).
+ */
+const applyEnabled = computed(() => canApply.value && !saveTiersAction.pending && !(busy.value && !draftDirty.value))
+const applyLoading = computed(() => busy.value && !draftDirty.value)
+
+const query = computed<PivotQuery>(() => ({
+  periodFrom: applied.value.periodFrom,
+  periodTo: applied.value.periodTo,
+  wilayahId: applied.value.wilayahId,
+  groupBy: applied.value.groupBy,
+  metrics: applied.value.metrics,
+  filters: applied.value.filters,
   sort: sort.value || undefined,
   dir: dir.value || undefined,
   page: page.value,
@@ -148,7 +262,7 @@ const pivotError = ref('')
 const loadingPivot = ref(false)
 let pivotSeq = 0
 async function loadPivot(): Promise<void> {
-  if (!options.value || scopeMissing.value || rangeProblem.value || !metrics.value.length) return
+  if (!appliedRunnable()) return
   const seq = ++pivotSeq
   loadingPivot.value = true
   pivotError.value = ''
@@ -162,7 +276,32 @@ async function loadPivot(): Promise<void> {
   }
 }
 const pages = computed(() => (result.value ? Math.max(1, Math.ceil(result.value.total / result.value.pageSize)) : 1))
-const columns = computed(() => [...groupBy.value, ...metrics.value])
+/** Columns of the result on screen (applied config, not the draft). */
+/** Wilayah → Periode hierarchy on screen (wilayah = group rows, not a column). */
+const appliedGrouped = computed(() => wilayahGrouped(applied.value.groupBy))
+const columns = computed(() => [
+  ...applied.value.groupBy.filter((k) => !(appliedGrouped.value && k === 'wilayah')).flatMap((k) => (k === 'period' ? ['period', 'period_name'] : [k])),
+  ...applied.value.metrics,
+])
+type PivotEntry = { kind: 'group'; label: string } | { kind: 'row'; row: Record<string, unknown> }
+/** Pivot rows in display order: a group row starts every wilayah block (and the page) when grouped. */
+const pivotEntries = computed<PivotEntry[]>(() => {
+  const rows = (result.value?.rows || []) as Array<Record<string, unknown>>
+  if (!appliedGrouped.value) return rows.map((row) => ({ kind: 'row' as const, row }))
+  const out: PivotEntry[] = []
+  let last: string | undefined
+  for (const row of rows) {
+    const label = row.wilayah === '' || row.wilayah === null || row.wilayah === undefined ? t('volume.emptyValue') : String(row.wilayah)
+    if (label !== last) out.push({ kind: 'group', label })
+    last = label
+    out.push({ kind: 'row', row })
+  }
+  return out
+})
+/** Order numbers of the chosen "Kelompokkan per" chips (the hierarchy of the table + export). */
+const draftGroupOrder = computed(() => orderGroupBy(groupBy.value))
+const draftGrouped = computed(() => wilayahGrouped(draftGroupOrder.value))
+const appliedRunnable = (): boolean => started.value && Boolean(options.value) && !scopeMissing.value && !periodRangeProblem(applied.value.periodFrom, applied.value.periodTo) && applied.value.metrics.length > 0
 
 function formatMetric(key: string, v: unknown): string {
   if (v === null || v === undefined || v === '') return '—'
@@ -177,36 +316,43 @@ function formatField(key: string, v: unknown): string {
   return String(v)
 }
 const formatCell = (key: string, v: unknown): string => (metricOrder.value.includes(key) ? formatMetric(key, v) : formatField(key, v))
+/** A pivot cell; "Nama Bulan" (period_name) is derived from the row's period. */
+const cellOf = (key: string, r: Record<string, unknown>): string => (key === 'period_name' ? monthName(String(r.period || ''), locale.value, 'month') : formatCell(key, r[key]))
+/** Pivot header: "Wilayah / Periode" for the first column of the grouped layout. */
+const headerLabel = (key: string): string => (appliedGrouped.value && key === 'period' ? `${dimLabel('wilayah')} / ${dimLabel('period')}` : fieldLabel(key))
 
-function setSort(key: string): void {
+function setSort(col: string): void {
   if (busy.value) return
+  const key = col === 'period_name' ? 'period' : col // the month name sorts like its period
   markPending(`sort:${key}`)
   if (sort.value === key) dir.value = dir.value === 'asc' ? 'desc' : 'asc'
   else {
     sort.value = key
     dir.value = metricOrder.value.includes(key) ? 'desc' : 'asc'
   }
+  page.value = 1
+  void loadPivot()
+}
+/** Paging of the applied result. */
+function goPage(n: number): void {
+  if (busy.value || n < 1 || n > pages.value) return
+  page.value = n
+  void loadPivot()
 }
 function onToggleGroup(key: string): void {
-  if (busy.value) return
-  markPending(`field:${key}`)
+  draftPreset.value = null
   groupBy.value = toggleGroupBy(groupBy.value, key)
-  if (!columns.value.includes(sort.value)) sort.value = ''
 }
 function onToggleMetric(key: string): void {
-  if (busy.value) return
-  markPending(`metric:${key}`)
+  draftPreset.value = null
   metrics.value = toggleMetric(metrics.value, key, metricOrder.value)
-  if (!columns.value.includes(sort.value)) sort.value = ''
 }
 const allTiersOn = computed(() => tierMetrics.value.every((k) => metrics.value.includes(k)))
 function onToggleAllTiers(): void {
-  if (busy.value) return
-  markPending('metric:tiers')
+  draftPreset.value = null
   const rest = metrics.value.filter((k) => !tierMetrics.value.includes(k))
   const next = allTiersOn.value ? rest : [...rest, ...tierMetrics.value]
   metrics.value = metricOrder.value.filter((k) => (next.length ? next : ['grand_total']).includes(k))
-  if (!columns.value.includes(sort.value)) sort.value = ''
 }
 const groupFull = computed(() => groupBy.value.length >= MAX_GROUP_BY)
 const groupKeys = computed(() => ['period', 'wilayah', 'berat', ...(options.value ? options.value.dimensions.map((d) => d.key) : [])])
@@ -231,8 +377,7 @@ async function loadFilterValues(): Promise<void> {
   }
 }
 function toggleFilterValue(dim: string, value: string): void {
-  if (busy.value) return
-  markPending(`filter:${dim}:${value}`)
+  draftPreset.value = null
   const cur = filters.value[dim] || []
   const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]
   const copy = { ...filters.value }
@@ -241,13 +386,39 @@ function toggleFilterValue(dim: string, value: string): void {
   filters.value = copy
 }
 function clearFilter(dim: string): void {
-  if (busy.value) return
-  markPending(`filter:${dim}`)
+  draftPreset.value = null
   const copy = { ...filters.value }
   delete copy[dim]
   filters.value = copy
 }
 const activeFilters = computed(() => Object.entries(filters.value).filter(([, v]) => v.length))
+
+/** Terapkan & Hitung: the draft becomes the applied config; pivot + charts (+ overview when the wilayah changed) in one go. */
+async function applyDraft(): Promise<void> {
+  if (!applyEnabled.value) return
+  markPending('apply')
+  const a = applied.value
+  const scopeChanged = a.wilayahId !== wilayahId.value || a.periodFrom !== periodFrom.value || a.periodTo !== periodTo.value
+  applied.value = snapshotDraft()
+  page.value = 1
+  if (sort.value && !columns.value.includes(sort.value)) {
+    sort.value = ''
+    dir.value = ''
+  }
+  if (scopeChanged) snapPage.value = 1
+  await Promise.all([loadPivot(), loadChart(), scopeChanged ? loadSnapshots() : Promise.resolve()])
+}
+/** Batalkan perubahan: the draft goes back to the applied config (no request). */
+function discardDraft(): void {
+  const a = applied.value
+  periodFrom.value = a.periodFrom
+  periodTo.value = a.periodTo
+  wilayahId.value = a.wilayahId
+  groupBy.value = [...a.groupBy]
+  metrics.value = [...a.metrics]
+  filters.value = Object.fromEntries(Object.entries(a.filters).map(([k, v]) => [k, [...v]]))
+  draftPreset.value = null
+}
 
 // ---------------------------------------------------------------------------
 // Presets
@@ -257,16 +428,16 @@ const presets = ref<VolumePreset[]>([])
 const presetName = ref('')
 const presetShared = ref(false)
 const presetNotice = ref<{ kind: 'error' | 'success'; text: string } | null>(null)
+/** The preset chosen into the draft (highlighted until a field / metric / filter is changed by hand). */
+const draftPreset = ref<string | null>(null)
+/** Copies a preset into the DRAFT only (applied with Terapkan & Hitung). */
 function applyPreset(p: { groupBy: string[]; metrics: string[]; filters?: Record<string, string[]> }, key: string): void {
-  if (busy.value) return
-  markPending(`preset:${key}`)
+  draftPreset.value = key
   groupBy.value = p.groupBy.filter((k) => groupKeys.value.includes(k)).slice(0, MAX_GROUP_BY)
   const wanted = expandMetrics(p.metrics, tiers.value)
   const known = metricOrder.value.filter((k) => wanted.includes(k))
   metrics.value = known.length ? known : [...(options.value?.defaultMetrics || [])]
   filters.value = p.filters ? { ...p.filters } : {}
-  sort.value = ''
-  dir.value = ''
 }
 async function loadPresets(): Promise<void> {
   try {
@@ -339,22 +510,29 @@ const saveTiersAction = useAsyncAction(async (): Promise<void> => {
   if (!tierCheck.value.ok) return
   const before = tiers.value
   const hadAll = tierBucketKeys(before).every((k) => metrics.value.includes(k))
+  const appliedHadAll = tierBucketKeys(before).every((k) => applied.value.metrics.includes(k))
   try {
     const saved = await saveTiers(draftLines.value)
     tierNotice.value = { kind: 'success', text: t('volume.tiersSaved', { tiers: saved.map((x) => x.label).join(', ') }) }
     // Options (new metric catalog) and the monthly breakdown are swapped in together,
     // so the table never shows the new tier columns over the old numbers.
-    const [opts, snaps] = await Promise.all([getVolumeOptions(), getSnapshots({ wilayahId: wilayahId.value }).catch(() => snapshots.value)])
+    const [opts, snaps] = await Promise.all([getVolumeOptions(), started.value ? getSnapshots(snapQuery()).catch(() => null) : Promise.resolve(null)])
     options.value = opts
-    snapshots.value = snaps
+    if (snaps) setSnapPage(snaps)
     await loadTierState()
-    // Keep the selection: every tier when every tier was chosen, else the tiers that still exist.
-    const keep = metrics.value.filter((k) => metricOrder.value.includes(k))
-    const next = hadAll ? [...keep, ...tierMetrics.value] : keep
-    metrics.value = metricOrder.value.filter((k) => next.includes(k))
-    if (!metrics.value.length) metrics.value = [...opts.defaultMetrics]
+    // Keep the selection (draft and applied alike): every tier when every tier
+    // was chosen, else the tiers that still exist.
+    const remap = (list: string[], all: boolean): string[] => {
+      const keep = list.filter((k) => metricOrder.value.includes(k))
+      const next = all ? [...keep, ...tierMetrics.value] : keep
+      const out = metricOrder.value.filter((k) => next.includes(k))
+      return out.length ? out : [...opts.defaultMetrics]
+    }
+    metrics.value = remap(metrics.value, hadAll)
+    applied.value = { ...applied.value, metrics: remap(applied.value.metrics, appliedHadAll) }
     if (!columns.value.includes(sort.value)) sort.value = ''
     resetTierDraft()
+    // The saved tiers change every number on screen: recalculate the applied config.
     await Promise.all([loadPivot(), loadChart()])
   } catch (err) {
     tierNotice.value = { kind: 'error', text: apiErrorMessage(err, 'volume.tiersFailed') }
@@ -373,7 +551,7 @@ const chartError = ref('')
 const loadingChart = ref(false)
 let chartSeq = 0
 async function loadChart(): Promise<void> {
-  if (!options.value || scopeMissing.value || rangeProblem.value || !metrics.value.length) return
+  if (!appliedRunnable()) return
   const seq = ++chartSeq
   loadingChart.value = true
   chartError.value = ''
@@ -443,7 +621,16 @@ function buildSvg(kind: ChartKind): string | null {
   const d = chartData.value
   if (!d || !chartHasData.value || !series.value.length) return null
   if (kind === 'line') {
-    return lineChartSvg({ title: chartTitles.value.line, periods: d.byPeriod.map((r) => String(r.period)), rows: d.byPeriod, series: series.value, fmt: fmtCount })
+    const periods = d.byPeriod.map((r) => String(r.period))
+    return lineChartSvg({
+      title: chartTitles.value.line,
+      periods,
+      periodLabels: periods.map((p) => monthName(p, locale.value, 'short') || p),
+      periodTips: periods.map((p) => (monthName(p, locale.value) ? `${monthName(p, locale.value)} (${p})` : p)),
+      rows: d.byPeriod,
+      series: series.value,
+      fmt: fmtCount,
+    })
   }
   if (kind === 'bar') {
     // A grouped field (other than Period): one bar per value; else one bar per tier.
@@ -463,7 +650,7 @@ const chartTable = computed<{ head: string; rows: Array<{ name: string; values: 
   const d = chartData.value
   if (!d) return { head: '', rows: [] }
   const line = (name: string, r: Row): { name: string; values: number[] } => ({ name, values: series.value.map((s) => seriesValue(r, s)) })
-  if (chartTab.value === 'line') return { head: dimLabel('period'), rows: d.byPeriod.map((r) => line(String(r.period), r)) }
+  if (chartTab.value === 'line') return { head: dimLabel('period'), rows: d.byPeriod.map((r) => line(`${String(r.period)} · ${monthName(String(r.period), locale.value)}`, r)) }
   if (chartTab.value === 'bar' && barDim.value) return { head: barDim.value ? dimLabel(barDim.value) : '', rows: barCategories.value.rows.map((r, i) => line(barCategories.value.names[i], r)) }
   return { head: '', rows: [line(metricLabel('grand_total'), d.totals)] }
 })
@@ -547,15 +734,83 @@ const exportAction = useAsyncAction(async (format: ExportFormat): Promise<void> 
 // Monthly overview (snapshots)
 // ---------------------------------------------------------------------------
 
+// Paged (newest month first) for the APPLIED wilayah + months; a page change
+// keeps the range, the wilayah, the tiers and the filters.
+const SNAP_PAGE_SIZES = [6, 12, 24, 48]
 const snapshots = ref<VolumeSnapshot[]>([])
+const snapPage = ref(1)
+const snapPageSize = ref(12)
+const snapTotal = ref(0)
+const snapPages = computed(() => Math.max(1, Math.ceil(snapTotal.value / snapPageSize.value)))
+const loadingSnaps = ref(false)
+const snapError = ref('')
+const snapSort = ref<SnapshotSort>('period')
+const snapDir = ref<'asc' | 'desc'>('desc')
+const snapQuery = () => ({
+  wilayahId: applied.value.wilayahId,
+  periodFrom: applied.value.periodFrom,
+  periodTo: applied.value.periodTo,
+  page: snapPage.value,
+  pageSize: snapPageSize.value,
+  sort: snapSort.value,
+  dir: snapDir.value,
+})
+/** Sort the breakdown (kept while paging); a new column starts on page 1. */
+function setSnapSort(key: SnapshotSort): void {
+  if (loadingSnaps.value) return
+  if (snapSort.value === key) snapDir.value = snapDir.value === 'asc' ? 'desc' : 'asc'
+  else {
+    snapSort.value = key
+    snapDir.value = key === 'wilayah' ? 'asc' : 'desc'
+  }
+  snapPage.value = 1
+  void loadSnapshots()
+}
+function setSnapPage(r: { snapshots: VolumeSnapshot[]; total: number; page: number }): void {
+  snapshots.value = r.snapshots
+  snapTotal.value = r.total
+  snapPage.value = r.page
+}
+let snapSeq = 0
 async function loadSnapshots(): Promise<void> {
-  if (!options.value || scopeMissing.value) return
+  if (!started.value || !options.value || scopeMissing.value) return
+  const seq = ++snapSeq
+  loadingSnaps.value = true
+  snapError.value = ''
   try {
-    snapshots.value = await getSnapshots({ wilayahId: wilayahId.value })
+    const r = await getSnapshots(snapQuery())
+    if (seq === snapSeq) setSnapPage(r)
   } catch (err) {
-    pivotError.value = apiErrorMessage(err, 'volume.loadFailed')
+    if (seq === snapSeq) snapError.value = apiErrorMessage(err, 'volume.loadFailed')
+  } finally {
+    if (seq === snapSeq) loadingSnaps.value = false
   }
 }
+function goSnapPage(n: number): void {
+  if (loadingSnaps.value || n < 1 || n > snapPages.value || n === snapPage.value) return
+  snapPage.value = n
+  void loadSnapshots()
+}
+function setSnapPageSize(n: number): void {
+  if (!SNAP_PAGE_SIZES.includes(n) || n === snapPageSize.value) return
+  snapPageSize.value = n
+  snapPage.value = 1
+  void loadSnapshots()
+}
+/** Page buttons around the current one (1 … 4 5 6 … 20). */
+const snapPageList = computed<Array<number | null>>(() => {
+  const n = snapPages.value
+  const c = snapPage.value
+  const want = new Set([1, n, c - 1, c, c + 1].filter((x) => x >= 1 && x <= n))
+  const out: Array<number | null> = []
+  let prev = 0
+  for (const x of [...want].sort((a, b) => a - b)) {
+    if (x - prev > 1) out.push(null)
+    out.push(x)
+    prev = x
+  }
+  return out
+})
 
 // ---------------------------------------------------------------------------
 // Upload queue
@@ -563,19 +818,18 @@ async function loadSnapshots(): Promise<void> {
 
 const uploadWilayah = ref<number | null>(null)
 const dateBasis = ref<DateBasis>('transaksi')
-const lpbFile = ref<File | null>(null)
-const lpbInput = ref<HTMLInputElement | null>(null)
+const lpbFile = ref<PickedFile | null>(null)
 const uploadPct = ref(0)
 const uploadNotice = ref<{ kind: 'error' | 'success'; text: string } | null>(null)
 const jobs = ref<VolumeJob[]>([])
 const anyActive = computed(() => jobs.value.some((j) => jobActive(j.status)))
 
-function onLpbFile(e: Event): void {
-  const f = (e.target as HTMLInputElement).files?.[0] || null
-  lpbFile.value = f
+/** Local file or Data Warrior file (format + size already checked by the zone / the server). */
+function onLpbPick(p: PickedFile): void {
+  lpbFile.value = p
   uploadNotice.value = null
-  if (f && options.value) {
-    const problem = uploadProblem(f, options.value.limits.maxUploadMb, ['xlsx', 'csv'])
+  if (p.file && options.value) {
+    const problem = uploadProblem(p.file, options.value.limits.maxUploadMb, ['xlsx', 'csv'])
     if (problem) uploadNotice.value = { kind: 'error', text: t(problem, { max: options.value.limits.maxUploadMb }) }
   }
 }
@@ -583,7 +837,7 @@ const uploadAction = useAsyncAction(async (): Promise<void> => {
   const f = lpbFile.value
   const w = locked.value && options.value?.scope.wilayahId ? options.value.scope.wilayahId : uploadWilayah.value
   if (!f || !w || !options.value) return
-  const problem = uploadProblem(f, options.value.limits.maxUploadMb, ['xlsx', 'csv'])
+  const problem = f.file ? uploadProblem(f.file, options.value.limits.maxUploadMb, ['xlsx', 'csv']) : null
   if (problem) {
     uploadNotice.value = { kind: 'error', text: t(problem, { max: options.value.limits.maxUploadMb }) }
     return
@@ -591,10 +845,10 @@ const uploadAction = useAsyncAction(async (): Promise<void> => {
   uploadNotice.value = null
   uploadPct.value = 0
   try {
-    await uploadLpb(f, { wilayahId: w, dateBasis: dateBasis.value }, (p) => (uploadPct.value = p))
+    if (f.source === 'data_warrior' && f.dw) await uploadLpbFromDataWarrior(f.dw.id, { wilayahId: w, dateBasis: dateBasis.value })
+    else if (f.file) await uploadLpb(f.file, { wilayahId: w, dateBasis: dateBasis.value }, (p) => (uploadPct.value = p))
     uploadNotice.value = { kind: 'success', text: t('volume.uploadQueued', { name: f.name }) }
     lpbFile.value = null
-    if (lpbInput.value) lpbInput.value.value = ''
     await refreshJobs()
   } catch (err) {
     uploadNotice.value = { kind: 'error', text: apiErrorMessage(err, 'volume.uploadFailed') }
@@ -612,7 +866,7 @@ async function refreshJobs(): Promise<void> {
     /* the panel keeps the last list */
   }
   const active = anyActive.value
-  if (wasActive && !active) await Promise.all([loadSnapshots(), loadPivot(), loadChart()]) // a job just finished
+  if (wasActive && !active && started.value) await Promise.all([loadSnapshots(), loadPivot(), loadChart()]) // a job just finished
   wasActive = active
   schedulePoll()
 }
@@ -641,25 +895,23 @@ onMounted(async () => {
     }
     if (options.value.wilayah.length === 1) uploadWilayah.value = options.value.wilayah[0].id
     resetTierDraft()
+    readGate()
+    if (locked.value) gateWilayah.value = String(options.value.scope.wilayahId || '')
+    applied.value = snapshotDraft()
   } catch (err) {
     optionsError.value = apiErrorMessage(err, 'volume.loadFailed')
     return
   }
   if (scopeMissing.value) return
-  await Promise.all([loadPivot(), loadChart(), loadSnapshots(), loadPresets(), loadTierState(), refreshJobs()])
+  // Nothing is calculated before the gate (wilayah + months) is applied.
+  await Promise.all([loadPresets(), loadTierState(), refreshJobs()])
 })
 onBeforeUnmount(() => {
   if (pollTimer) clearTimeout(pollTimer)
 })
 
-watch([periodFrom, periodTo, wilayahId, groupBy, metrics, filters], () => {
-  page.value = 1
-  loadPivot()
-})
-// The chart data does not depend on the chosen metrics (always every tier bucket).
-watch([periodFrom, periodTo, wilayahId, groupBy, filters], () => loadChart())
-watch([sort, dir, page], () => loadPivot())
-watch(wilayahId, () => loadSnapshots())
+// No watcher on the draft: requests start only from Tampilkan Analisis (gate),
+// Terapkan & Hitung (applyDraft), the sort / page buttons, a finished job and a tier save.
 watch(filterDim, () => {
   filterSearch.value = ''
   loadFilterValues()
@@ -720,8 +972,15 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
               </select>
             </div>
           </div>
-          <input ref="lpbInput" type="file" accept=".xlsx,.csv" class="block w-full text-sm" data-testid="volume-upload-file" @change="onLpbFile" />
-          <p v-if="lpbFile" class="text-xs text-slate-500">{{ lpbFile.name }} · {{ formatBytes(lpbFile.size) }}</p>
+          <FileSourceZone
+            accept=".xlsx,.csv"
+            :max-mb="options.limits.maxUploadMb"
+            :busy="uploadAction.pending"
+            :picked="lpbFile"
+            input-testid="volume-upload-file"
+            @pick="onLpbPick"
+            @problem="(m) => (uploadNotice = { kind: 'error', text: m })"
+          />
           <div v-if="uploadAction.pending" class="h-2 overflow-hidden rounded-full bg-slate-100" data-testid="volume-upload-progress">
             <div class="h-full bg-brand-600 transition-all" :style="{ width: `${uploadPct}%` }" />
           </div>
@@ -835,6 +1094,48 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
         </ul>
       </section>
 
+      <!-- Gate: wilayah + month range first; nothing is calculated before "Tampilkan Analisis" -->
+      <section v-if="!started" class="card space-y-4 border-2 border-brand-200 p-6" data-testid="volume-gate">
+        <div class="flex items-start gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><CalendarRange :size="20" /></span>
+          <div>
+            <h2 class="text-base font-bold text-slate-900">{{ t('volume.gateTitle') }}</h2>
+            <p class="text-sm text-slate-600">{{ t('volume.gateHint') }}</p>
+          </div>
+        </div>
+        <div class="grid gap-4 md:grid-cols-3">
+          <div>
+            <label class="label" for="volume-gate-wilayah">{{ t('loaderScan.wilayah') }}</label>
+            <div v-if="locked" class="input flex items-center gap-2 bg-sky-50 font-semibold text-sky-900" data-testid="volume-gate-wilayah-locked">
+              <Lock :size="14" class="shrink-0 text-brand-500" /><span class="truncate">{{ lockedName }}</span>
+            </div>
+            <select v-else id="volume-gate-wilayah" v-model="gateWilayah" class="input" data-testid="volume-gate-wilayah">
+              <option value="" disabled>{{ t('volume.gateChooseWilayah') }}</option>
+              <option v-for="w in options.wilayah" :key="w.id" :value="String(w.id)">{{ w.name }}</option>
+              <option value="all">{{ t('loaderScanHistory.allWilayah') }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="label" for="volume-gate-from">{{ t('volume.periodFrom') }}</label>
+            <input id="volume-gate-from" v-model="gateFrom" type="month" class="input" data-testid="volume-gate-from" />
+            <p v-if="gateFrom && monthName(gateFrom, locale)" class="mt-1 text-xs text-slate-500">{{ monthName(gateFrom, locale) }}</p>
+          </div>
+          <div>
+            <label class="label" for="volume-gate-to">{{ t('volume.periodTo') }}</label>
+            <input id="volume-gate-to" v-model="gateTo" type="month" class="input" data-testid="volume-gate-to" />
+            <p v-if="gateTo && monthName(gateTo, locale)" class="mt-1 text-xs text-slate-500">{{ monthName(gateTo, locale) }}</p>
+          </div>
+        </div>
+        <p v-if="gateWilayah === 'all'" class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="volume-gate-all-note">{{ t('volume.gateAllNote') }}</p>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <p class="text-sm" :class="gateProblem ? 'text-rose-700' : 'text-slate-500'" data-testid="volume-gate-problem">{{ gateProblem ? t(gateProblem) : t('volume.gateReady') }}</p>
+          <LoadingButton class="btn btn-primary" :disabled="!!gateProblem" data-testid="volume-gate-start" @click="startAnalysis">
+            <BarChart3 :size="16" /> {{ t('volume.gateStart') }}
+          </LoadingButton>
+        </div>
+      </section>
+
+      <template v-else>
       <!-- Filters -->
       <section class="card space-y-4 p-5" data-testid="volume-filters">
         <div class="grid gap-4 md:grid-cols-3">
@@ -866,22 +1167,37 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
           <h2 class="text-base font-bold text-slate-900">{{ t('volume.overviewTitle') }}</h2>
           <span class="text-xs text-slate-500">{{ t('volume.overviewHint') }}</span>
         </div>
-        <p v-if="!snapshots.length" class="px-5 py-6 text-sm text-slate-500" data-testid="volume-snapshots-empty">{{ t('volume.noData') }}</p>
+        <p v-if="snapError" class="mx-5 mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" data-testid="volume-snapshots-error">{{ snapError }}</p>
+        <div class="relative" :aria-busy="loadingSnaps">
+        <div v-if="loadingSnaps" class="absolute inset-0 z-20 flex items-start justify-center bg-white/50 pt-6" role="status" aria-live="polite" data-testid="volume-snapshots-loading">
+          <span class="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-brand-800 shadow-md ring-1 ring-brand-200">
+            <Loader2 :size="16" class="animate-spin text-brand-600" /> {{ t('volume.loadingCalc') }}
+          </span>
+        </div>
+        <p v-if="!snapshots.length" class="min-h-[4rem] px-5 py-6 text-sm text-slate-500" data-testid="volume-snapshots-empty">{{ loadingSnaps ? '' : t('volume.noData') }}</p>
         <div v-else class="overflow-x-auto">
           <table class="min-w-full text-sm">
             <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th class="px-4 py-2">{{ t('volume.dims.period') }}</th>
-                <th v-if="!wilayahId" class="px-4 py-2">{{ t('volume.dims.wilayah') }}</th>
+                <th class="cursor-pointer select-none px-4 py-2" data-snap-sort="period" @click="setSnapSort('period')">
+                  {{ t('volume.dims.period') }}<template v-if="snapSort === 'period'"> {{ snapDir === 'asc' ? '↑' : '↓' }}</template>
+                </th>
+                <th class="px-4 py-2" data-col="period_name">{{ t('volume.monthName') }}</th>
+                <th v-if="!applied.wilayahId" class="cursor-pointer select-none px-4 py-2" data-snap-sort="wilayah" @click="setSnapSort('wilayah')">
+                  {{ t('volume.dims.wilayah') }}<template v-if="snapSort === 'wilayah'"> {{ snapDir === 'asc' ? '↑' : '↓' }}</template>
+                </th>
                 <th class="px-4 py-2">{{ t('volume.file') }}</th>
                 <th v-for="k in bucketKeys" :key="k" class="whitespace-nowrap px-4 py-2 text-right" :data-bucket="k">{{ metricLabel(k) }}</th>
-                <th class="px-4 py-2 text-right">{{ metricLabel('grand_total') }}</th>
+                <th class="cursor-pointer select-none px-4 py-2 text-right" data-snap-sort="total" @click="setSnapSort('total')">
+                  {{ metricLabel('grand_total') }}<template v-if="snapSort === 'total'"> {{ snapDir === 'asc' ? '↑' : '↓' }}</template>
+                </th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
               <tr v-for="s in snapshots" :key="s.id" data-testid="volume-snapshot-row">
                 <td class="px-4 py-2 font-semibold text-slate-800">{{ s.period }}</td>
-                <td v-if="!wilayahId" class="px-4 py-2">{{ s.wilayah }}</td>
+                <td class="whitespace-nowrap px-4 py-2 text-slate-700" data-testid="volume-snapshot-month">{{ monthName(s.period, locale, 'month') }}</td>
+                <td v-if="!applied.wilayahId" class="px-4 py-2">{{ s.wilayah }}</td>
                 <td class="px-4 py-2 text-xs text-slate-600">
                   <span class="block max-w-[16rem] truncate" :title="s.fileName || ''">{{ s.fileName || '—' }}</span>
                   <span v-if="s.dateMin" class="text-slate-500">{{ formatDate(s.dateMin) }} – {{ formatDate(s.dateMax) }}</span>
@@ -899,6 +1215,44 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
             </tbody>
           </table>
         </div>
+        </div>
+        <!-- Breakdown pagination: keeps the applied wilayah, months, tiers and filters -->
+        <div v-if="snapTotal" class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-sm" data-testid="volume-snapshots-pager">
+          <div class="flex items-center gap-2 text-slate-600">
+            <label for="volume-snap-size" class="text-xs">{{ t('volume.snapPageSize') }}</label>
+            <select
+              id="volume-snap-size"
+              class="input w-auto py-1 text-xs"
+              :value="snapPageSize"
+              :disabled="loadingSnaps"
+              data-testid="volume-snap-size"
+              @change="setSnapPageSize(Number(($event.target as HTMLSelectElement).value))"
+            >
+              <option v-for="n in SNAP_PAGE_SIZES" :key="n" :value="n">{{ n }}</option>
+            </select>
+            <span class="text-xs text-slate-500" data-testid="volume-snap-info">{{ t('volume.snapPageInfo', { page: snapPage, pages: snapPages, total: formatNumber(snapTotal) }) }}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1">
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="loadingSnaps || snapPage <= 1" data-testid="volume-snap-prev" @click="goSnapPage(snapPage - 1)">{{ t('common.prev') }}</button>
+            <template v-for="(n, i) in snapPageList" :key="`p${i}`">
+              <span v-if="n === null" class="px-1 text-slate-400">…</span>
+              <button
+                v-else
+                type="button"
+                class="min-w-[2rem] rounded-lg border px-2 py-1 text-xs font-semibold disabled:cursor-wait"
+                :class="n === snapPage ? 'border-brand-500 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'"
+                :aria-current="n === snapPage ? 'page' : undefined"
+                :disabled="loadingSnaps"
+                :data-page="n"
+                data-testid="volume-snap-page"
+                @click="goSnapPage(n)"
+              >
+                {{ n }}
+              </button>
+            </template>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="loadingSnaps || snapPage >= snapPages" data-testid="volume-snap-next" @click="goSnapPage(snapPage + 1)">{{ t('common.next') }}</button>
+          </div>
+        </div>
       </section>
 
       <!-- Field / metric picker -->
@@ -911,24 +1265,21 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
               :key="p.key"
               type="button"
               class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold disabled:cursor-wait"
-              :class="pendingKey === `preset:${p.key}` ? 'border-brand-500 bg-brand-600 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60'"
-              :disabled="busy"
-              :aria-busy="pendingKey === `preset:${p.key}`"
+              :class="draftPreset === p.key ? 'border-brand-500 bg-brand-600 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60'"
+              :aria-pressed="draftPreset === p.key"
               :data-preset="p.key"
               @click="applyPreset(p, p.key)"
             >
-              <Loader2 v-if="pendingKey === `preset:${p.key}`" :size="12" class="animate-spin" />
               {{ t(`volume.builtinPresets.${p.key}` as MessageKey) }}
             </button>
             <span
               v-for="p in presets"
               :key="`saved-${p.id}`"
               class="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold"
-              :class="pendingKey === `preset:saved-${p.id}` ? 'border-brand-500 bg-brand-600 text-white' : 'border-brand-200 bg-brand-50 text-brand-800'"
+              :class="draftPreset === `saved-${p.id}` ? 'border-brand-500 bg-brand-600 text-white' : 'border-brand-200 bg-brand-50 text-brand-800'"
               data-testid="volume-saved-preset"
             >
-              <Loader2 v-if="pendingKey === `preset:saved-${p.id}`" :size="12" class="animate-spin" />
-              <button type="button" class="disabled:cursor-wait disabled:opacity-60" :disabled="busy" @click="applyPreset(p, `saved-${p.id}`)">{{ p.name }}<template v-if="p.shared && !p.mine"> · {{ p.owner }}</template></button>
+              <button type="button" @click="applyPreset(p, `saved-${p.id}`)">{{ p.name }}<template v-if="p.shared && !p.mine"> · {{ p.owner }}</template></button>
               <button v-if="p.mine || authStore.isSuperAdmin" type="button" class="text-brand-500 hover:text-brand-800" :aria-label="t('volume.presetDelete')" @click="removePreset(p)"><X :size="12" /></button>
             </span>
           </div>
@@ -936,34 +1287,43 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
         <div>
           <p class="label">{{ t('volume.groupBy', { max: MAX_GROUP_BY }) }}</p>
           <div class="flex flex-wrap gap-2" data-testid="volume-groupby">
-            <label v-for="key in groupKeys" :key="key" class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs" :class="groupBy.includes(key) ? 'border-brand-400 bg-brand-50 text-brand-900' : 'border-slate-200 text-slate-700'">
-              <input type="checkbox" class="h-3.5 w-3.5" :checked="groupBy.includes(key)" :disabled="busy || (!groupBy.includes(key) && groupFull)" :data-field="key" @change="onToggleGroup(key)" />
+            <label v-for="key in groupKeys" :key="key" class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs" :class="groupBy.includes(key) ? 'border-brand-400 bg-brand-50 font-semibold text-brand-900' : 'border-slate-200 text-slate-700'">
+              <input type="checkbox" class="h-3.5 w-3.5" :checked="groupBy.includes(key)" :disabled="!groupBy.includes(key) && groupFull" :data-field="key" @change="onToggleGroup(key)" />
+              <span
+                v-if="groupBy.includes(key)"
+                class="inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-bold text-white"
+                :data-group-order="draftGroupOrder.indexOf(key) + 1"
+                data-testid="volume-group-order"
+              >{{ draftGroupOrder.indexOf(key) + 1 }}</span>
               {{ dimLabel(key) }}
-              <Loader2 v-if="pendingKey === `field:${key}`" :size="12" class="animate-spin text-brand-600" />
             </label>
           </div>
+          <p v-if="draftGroupOrder.length" class="mt-2 text-xs text-slate-600" data-testid="volume-group-hierarchy">
+            {{ t('volume.groupOrderLabel') }}
+            <template v-for="(k, i) in draftGroupOrder" :key="k">
+              <span class="font-semibold text-slate-800">{{ i + 1 }}. {{ dimLabel(k) }}</span><span v-if="i < draftGroupOrder.length - 1" class="text-slate-400"> → </span>
+            </template>
+            <template v-if="draftGrouped"> · {{ t('volume.groupWilayahPeriodHint') }}</template>
+          </p>
         </div>
         <div class="space-y-2">
           <p class="label">{{ t('volume.metricsLabel') }}</p>
           <div class="flex flex-wrap items-center gap-2" data-testid="volume-metrics-tiers">
             <span class="text-xs font-semibold text-slate-500">{{ t('volume.metricsTiers') }}:</span>
             <label class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold" :class="allTiersOn ? 'border-emerald-400 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700'">
-              <input type="checkbox" class="h-3.5 w-3.5" :checked="allTiersOn" :disabled="busy" data-metric="tiers" @change="onToggleAllTiers()" />
+              <input type="checkbox" class="h-3.5 w-3.5" :checked="allTiersOn" data-metric="tiers" @change="onToggleAllTiers()" />
               {{ t('volume.metricsAllTiers') }}
-              <Loader2 v-if="pendingKey === 'metric:tiers'" :size="12" class="animate-spin text-emerald-700" />
             </label>
             <label v-for="k in tierMetrics" :key="k" class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs" :class="metrics.includes(k) ? 'border-emerald-400 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700'">
-              <input type="checkbox" class="h-3.5 w-3.5" :checked="metrics.includes(k)" :disabled="busy" :data-metric="k" @change="onToggleMetric(k)" />
+              <input type="checkbox" class="h-3.5 w-3.5" :checked="metrics.includes(k)" :data-metric="k" @change="onToggleMetric(k)" />
               {{ metricLabel(k) }}
-              <Loader2 v-if="pendingKey === `metric:${k}`" :size="12" class="animate-spin text-emerald-700" />
             </label>
           </div>
           <div class="flex flex-wrap items-center gap-2" data-testid="volume-metrics">
             <span class="text-xs font-semibold text-slate-500">{{ t('volume.metricsOther') }}:</span>
             <label v-for="k in otherMetrics" :key="k" class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs" :class="metrics.includes(k) ? 'border-emerald-400 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700'">
-              <input type="checkbox" class="h-3.5 w-3.5" :checked="metrics.includes(k)" :disabled="busy" :data-metric="k" @change="onToggleMetric(k)" />
+              <input type="checkbox" class="h-3.5 w-3.5" :checked="metrics.includes(k)" :data-metric="k" @change="onToggleMetric(k)" />
               {{ metricLabel(k) }}
-              <Loader2 v-if="pendingKey === `metric:${k}`" :size="12" class="animate-spin text-emerald-700" />
             </label>
           </div>
         </div>
@@ -985,11 +1345,9 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
                 :key="v.value"
                 type="button"
                 class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs disabled:cursor-wait"
-                :class="[(filters[filterDim] || []).includes(v.value) ? 'border-brand-500 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-700', busy && pendingKey !== `filter:${filterDim}:${v.value}` ? 'opacity-60' : '', pendingKey === `filter:${filterDim}:${v.value}` ? 'ring-2 ring-brand-300' : '']"
-                :disabled="busy"
+                :class="[(filters[filterDim] || []).includes(v.value) ? 'border-brand-500 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-700']"
                 @click="toggleFilterValue(filterDim, v.value)"
               >
-                <Loader2 v-if="pendingKey === `filter:${filterDim}:${v.value}`" :size="12" class="animate-spin" />
                 {{ v.value === '' ? t('volume.emptyValue') : v.value }} ({{ formatNumber(v.rows) }})
               </button>
             </div>
@@ -998,8 +1356,7 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
         <div v-if="activeFilters.length" class="flex flex-wrap gap-2" data-testid="volume-active-filters">
           <span v-for="[dim, vals] in activeFilters" :key="dim" class="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">
             {{ dimLabel(dim) }}: {{ vals.map((v) => (v === '' ? t('volume.emptyValue') : v)).join(', ') }}
-            <Loader2 v-if="pendingKey === `filter:${dim}`" :size="12" class="animate-spin" />
-            <button type="button" class="disabled:cursor-wait disabled:opacity-50" :disabled="busy" :aria-label="t('volume.filterClear')" @click="clearFilter(dim)"><X :size="12" /></button>
+            <button type="button" :aria-label="t('volume.filterClear')" @click="clearFilter(dim)"><X :size="12" /></button>
           </span>
         </div>
         <div class="flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4">
@@ -1016,6 +1373,34 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
         </div>
         <p v-if="presetNotice" class="rounded-lg px-3 py-2 text-sm" :class="presetNotice.kind === 'error' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-800'" data-testid="volume-preset-notice">{{ presetNotice.text }}</p>
       </section>
+
+      <!-- Apply bar: the controls above only edit a draft; Terapkan & Hitung runs the pivot + charts -->
+      <div class="sticky bottom-3 z-30" data-testid="volume-apply-bar">
+        <div class="flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 shadow-lg" :class="draftDirty ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'">
+          <div class="min-w-[14rem] flex-1">
+            <span v-if="draftDirty" class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900" data-testid="volume-dirty-badge">
+              <AlertCircle :size="13" /> {{ t('volume.dirtyBadge') }}
+            </span>
+            <span v-else class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700" data-testid="volume-applied-state">
+              <CheckCircle2 :size="13" /> {{ t('volume.appliedState') }}
+            </span>
+            <p class="mt-0.5 text-xs text-slate-600">{{ t('volume.applyHint') }}</p>
+          </div>
+          <button type="button" class="btn btn-secondary" :disabled="!draftDirty" data-testid="volume-discard" @click="discardDraft">
+            <Undo2 :size="16" /> {{ t('volume.discardDraft') }}
+          </button>
+          <LoadingButton
+            class="btn btn-primary"
+            :loading="applyLoading"
+            :loading-text="t('volume.applying')"
+            :disabled="!applyEnabled"
+            data-testid="volume-apply"
+            @click="applyDraft"
+          >
+            <Calculator :size="16" /> {{ t('volume.apply') }}
+          </LoadingButton>
+        </div>
+      </div>
 
       <!-- Charts -->
       <section class="card overflow-hidden" data-testid="volume-charts">
@@ -1104,16 +1489,16 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
               class="btn btn-secondary"
               :loading="exportAction.pending"
               :loading-text="preparingCharts ? t('volume.exportPreparing') : undefined"
-              :disabled="busy || !!rangeProblem || !result"
+              :disabled="busy || !result"
               data-testid="volume-export-xlsx"
               @click="exportAction.run('xlsx')"
             >
               <Download :size="16" /> {{ t('volume.exportXlsx') }}
             </LoadingButton>
-            <LoadingButton class="btn btn-secondary" :loading="exportAction.pending" :disabled="busy || !!rangeProblem || !result" data-testid="volume-export-pdf" @click="exportAction.run('pdf')">
+            <LoadingButton class="btn btn-secondary" :loading="exportAction.pending" :disabled="busy || !result" data-testid="volume-export-pdf" @click="exportAction.run('pdf')">
               <Download :size="16" /> {{ t('volume.exportPdf') }}
             </LoadingButton>
-            <LoadingButton class="btn btn-secondary" :loading="exportAction.pending" :disabled="busy || !!rangeProblem || !result" data-testid="volume-export-csv" @click="exportAction.run('csv')">
+            <LoadingButton class="btn btn-secondary" :loading="exportAction.pending" :disabled="busy || !result" data-testid="volume-export-csv" @click="exportAction.run('csv')">
               <Download :size="16" /> {{ t('volume.exportCsv') }}
             </LoadingButton>
           </div>
@@ -1132,19 +1517,29 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
               <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <tr>
                   <th v-for="c in columns" :key="c" class="cursor-pointer select-none whitespace-nowrap px-4 py-2" :class="metricOrder.includes(c) ? 'text-right' : ''" :data-col="c" @click="setSort(c)">
-                    {{ fieldLabel(c) }}<template v-if="sort === c"> {{ dir === 'asc' ? '↑' : '↓' }}</template>
+                    {{ headerLabel(c) }}<template v-if="sort === c"> {{ dir === 'asc' ? '↑' : '↓' }}</template>
                   </th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
-                <tr v-if="result && !result.total && groupBy.length" data-testid="volume-pivot-empty">
+                <tr v-if="result && !result.total && applied.groupBy.length" data-testid="volume-pivot-empty">
                   <td :colspan="columns.length" class="px-4 py-6 text-center text-slate-500">{{ t('volume.noData') }}</td>
                 </tr>
-                <tr v-for="(r, i) in result ? result.rows : []" :key="i" data-testid="volume-pivot-row">
-                  <td v-for="c in columns" :key="c" class="px-4 py-2" :class="metricOrder.includes(c) ? 'text-right tabular-nums' : 'text-slate-800'">{{ formatCell(c, r[c]) }}</td>
-                </tr>
+                <template v-for="(e, i) in pivotEntries" :key="i">
+                  <tr v-if="e.kind === 'group'" class="bg-brand-50/60" data-testid="volume-pivot-group">
+                    <td :colspan="columns.length" class="px-4 py-2 text-sm font-bold text-brand-900">{{ e.label }}</td>
+                  </tr>
+                  <tr v-else data-testid="volume-pivot-row">
+                    <td
+                      v-for="(c, j) in columns"
+                      :key="c"
+                      class="py-2"
+                      :class="[j === 0 && appliedGrouped ? 'pl-8 pr-4' : 'px-4', metricOrder.includes(c) ? 'text-right tabular-nums' : c === 'period_name' ? 'whitespace-nowrap text-slate-700' : 'text-slate-800']"
+                    >{{ cellOf(c, e.row) }}</td>
+                  </tr>
+                </template>
               </tbody>
-              <tfoot v-if="result && groupBy.length && result.total" class="bg-slate-50 font-semibold">
+              <tfoot v-if="result && applied.groupBy.length && result.total" class="bg-slate-50 font-semibold">
                 <tr data-testid="volume-pivot-total">
                   <td v-for="(c, i) in columns" :key="c" class="px-4 py-2" :class="metricOrder.includes(c) ? 'text-right tabular-nums' : ''">
                     <template v-if="metricOrder.includes(c)">{{ formatMetric(c, result.totals[c]) }}</template>
@@ -1155,14 +1550,15 @@ const chartIcons = { line: LineChart, bar: BarChart3, pie: PieChart }
             </table>
           </div>
         </div>
-        <div v-if="result && groupBy.length && result.total > result.pageSize" class="flex items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-sm">
+        <div v-if="result && applied.groupBy.length && result.total > result.pageSize" class="flex items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-sm">
           <span class="text-slate-500">{{ t('volume.pageInfo', { page, pages, total: formatNumber(result.total) }) }}</span>
           <div class="flex gap-2">
-            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || page <= 1" data-testid="volume-page-prev" @click="page--">{{ t('common.prev') }}</button>
-            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || page >= pages" data-testid="volume-page-next" @click="page++">{{ t('common.next') }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || page <= 1" data-testid="volume-page-prev" @click="goPage(page - 1)">{{ t('common.prev') }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="busy || page >= pages" data-testid="volume-page-next" @click="goPage(page + 1)">{{ t('common.next') }}</button>
           </div>
         </div>
       </section>
+      </template>
     </template>
   </div>
 </template>

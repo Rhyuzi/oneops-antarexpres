@@ -7,18 +7,18 @@
  */
 import { computed, ref } from 'vue'
 import { CheckCircle2, FileSpreadsheet, X } from 'lucide-vue-next'
-import LoadingButton from '../LoadingButton.vue'
 import { useAsyncAction } from '../../composables/useAsyncAction'
 import { formatNumber, t, type MessageKey } from '../../i18n'
 import { apiErrorMessage } from '../../i18n/systemMessages'
-import { fileToPayload } from '../../lib/loaderApi'
+import { toUploadPayload, type PickedFile } from '../../lib/dataWarriorSource'
+import FileSourceButton from '../../components/upload/FileSourceButton.vue'
+import FileSourceSummary from '../../components/upload/FileSourceSummary.vue'
 import { bulkCreateFolders, type BulkFolderResult, type BulkSkipReason } from '../../lib/storageApi'
 import { storageStore } from '../../stores/storage'
 
 const props = defineProps<{ parentId: number | null; parentName: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done'): void }>()
 
-const input = ref<HTMLInputElement | null>(null)
 const result = ref<BulkFolderResult | null>(null)
 const error = ref('')
 
@@ -37,12 +37,14 @@ const rows = computed(() => {
   ].sort((a, b) => a.row - b.row)
 })
 
-const uploadAction = useAsyncAction(async (file: File): Promise<void> => {
+/** The names file being / last processed (source badge). */
+const lastFile = ref<PickedFile | null>(null)
+const uploadAction = useAsyncAction(async (file: PickedFile): Promise<void> => {
   error.value = ''
   result.value = null
-  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) return void (error.value = t('storage.bulkFileType'))
+  lastFile.value = file
   try {
-    const r = await bulkCreateFolders(props.parentId, await fileToPayload(file))
+    const r = await bulkCreateFolders(props.parentId, await toUploadPayload(file))
     result.value = r
     emit('done')
     // Notification: how many were created / skipped, and which names were duplicates.
@@ -57,12 +59,6 @@ const uploadAction = useAsyncAction(async (file: File): Promise<void> => {
   }
 })
 
-function pick(e: Event): void {
-  const el = e.target as HTMLInputElement
-  const f = el.files?.[0]
-  el.value = ''
-  if (f) void uploadAction.run(f)
-}
 </script>
 
 <template>
@@ -79,10 +75,20 @@ function pick(e: Event): void {
         <p class="mb-4 text-sm text-slate-600">{{ t('storage.bulkHint') }}</p>
 
         <div class="flex flex-wrap items-center gap-3">
-          <LoadingButton class="btn btn-primary" :loading="uploadAction.pending" :loading-text="t('storage.bulkCreating')" @click="input?.click()">
+          <FileSourceButton
+            accept=".xlsx,.xls,.csv"
+            :max-mb="0.75"
+            button-class="btn btn-primary"
+            :loading="uploadAction.pending"
+            :loading-text="t('storage.bulkCreating')"
+            testid="bulk-choose"
+            input-testid="bulk-input"
+            @pick="(f) => uploadAction.run(f)"
+            @problem="(m) => (error = m)"
+          >
             <FileSpreadsheet :size="16" /> {{ result ? t('storage.bulkAnother') : t('storage.bulkChoose') }}
-          </LoadingButton>
-          <input ref="input" type="file" accept=".xlsx,.xls,.csv" class="hidden" data-testid="bulk-input" @change="pick" />
+          </FileSourceButton>
+          <div v-if="lastFile" class="min-w-0 flex-1"><FileSourceSummary :picked="lastFile" :switches="false" /></div>
         </div>
         <p v-if="error" class="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</p>
 

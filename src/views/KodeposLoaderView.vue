@@ -19,6 +19,9 @@ import {
 } from 'lucide-vue-next'
 import axios from 'axios'
 import LoadingButton from '../components/LoadingButton.vue'
+import FileSourceButton from '../components/upload/FileSourceButton.vue'
+import FileSourceSummary from '../components/upload/FileSourceSummary.vue'
+import { toUploadPayload, type PickedFile } from '../lib/dataWarriorSource'
 import LoaderJobHistory from '../components/loader/LoaderJobHistory.vue'
 import KotaWilayahSettings from '../components/loader/KotaWilayahSettings.vue'
 import HubKotaSettings from '../components/loader/HubKotaSettings.vue'
@@ -26,12 +29,11 @@ import WilayahMasterCard from '../components/loader/WilayahMasterCard.vue'
 import ResiIssuesPanel from '../components/loader/ResiIssuesPanel.vue'
 import { useAsyncAction } from '../composables/useAsyncAction'
 import { authStore } from '../stores/auth'
-import { formatBytes, formatDateTime, formatNumber, locale, t, type MessageKey } from '../i18n'
+import { formatDateTime, formatNumber, locale, t, type MessageKey } from '../i18n'
 import { apiErrorMessage, localizeMessage } from '../i18n/systemMessages'
 import {
   cancelJob,
   downloadResult,
-  fileToPayload,
   getJob,
   getWilayahOptions,
   hasRecheckerToken,
@@ -64,8 +66,8 @@ const canEditRechecker = computed(() => authStore.can('number_rechecking.run'))
 // --- form ----------------------------------------------------------------------
 type Mode = 'file' | 'api'
 const mode = ref<Mode>('file')
-const templateFile = ref<File | null>(null)
-const recheckedFile = ref<File | null>(null)
+const templateFile = ref<PickedFile | null>(null)
+const recheckedFile = ref<PickedFile | null>(null)
 
 // Wilayah + kota from Master Data (migration 014). Cust IDs are filled from the
 // selected wilayah and read-only; the server resolves them again from the DB.
@@ -118,8 +120,10 @@ const formError = ref<MessageKey | ''>('')
 const serverError = ref('')
 const tokenReady = ref(hasRecheckerToken())
 
-const templateInput = ref<HTMLInputElement | null>(null)
-const recheckedInput = ref<HTMLInputElement | null>(null)
+// Upload buttons (Komputer Lokal / Data Warrior) per slot, for the "switch source" shortcuts.
+const templateButton = ref<InstanceType<typeof FileSourceButton> | null>(null)
+const recheckedButton = ref<InstanceType<typeof FileSourceButton> | null>(null)
+const buttonOf = (slot: 'template' | 'rechecked') => (slot === 'template' ? templateButton.value : recheckedButton.value)
 
 function setMode(next: Mode): void {
   if (busy.value) return
@@ -130,17 +134,18 @@ function setMode(next: Mode): void {
   tokenReady.value = hasRecheckerToken()
 }
 
-function pickFile(target: 'template' | 'rechecked', e: Event): void {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0] ?? null
-  input.value = ''
-  if (!file) return
+/** A file from the computer or from Data Warrior (format + size checked by the button / the server). */
+function pickFile(target: 'template' | 'rechecked', file: PickedFile): void {
   formError.value = ''
+  serverError.value = ''
   precheckResult.value = null
-  if (!/\.(xlsx|xls)$/i.test(file.name)) return void (formError.value = 'loader.fileType')
-  if (file.size > MAX_BYTES) return void (formError.value = 'loader.fileTooLarge')
+  if (file.source === 'local' && file.size > MAX_BYTES) return void (formError.value = 'loader.fileTooLarge')
   if (target === 'template') templateFile.value = file
   else recheckedFile.value = file
+}
+function filePickProblem(message: string): void {
+  formError.value = ''
+  serverError.value = message
 }
 
 function validate(): MessageKey | '' {
@@ -180,7 +185,7 @@ const processAction = useAsyncAction(async (acknowledge = false): Promise<void> 
   formError.value = validate()
   if (formError.value) return
   try {
-    const [template, rechecked] = await Promise.all([fileToPayload(templateFile.value!), fileToPayload(recheckedFile.value!)])
+    const [template, rechecked] = await Promise.all([toUploadPayload(templateFile.value!), toUploadPayload(recheckedFile.value!)])
     const resp = await axios.post('/api/loader/process', {
       template,
       rechecked,
@@ -287,7 +292,7 @@ const startAction = useAsyncAction(async (acknowledge: boolean): Promise<void> =
   download.value = null
   try {
     const started = await startApiJob({
-      template: await fileToPayload(templateFile.value!),
+      template: await toUploadPayload(templateFile.value!),
       wilayahId: Number(wilayahId.value),
       kotaId: Number(kotaId.value),
       convertWeightFromActual: convertWeight.value,
@@ -527,29 +532,35 @@ onUnmounted(() => {
         <div class="grid gap-4" :class="mode === 'file' ? 'md:grid-cols-2' : ''">
           <div v-for="slot in (mode === 'file' ? ['template', 'rechecked'] as const : ['template'] as const)" :key="slot">
             <p class="label">{{ slot === 'template' ? t('loader.templateFile') : t('loader.recheckedFile') }}</p>
-            <div class="flex items-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
-              <FileSpreadsheet :size="22" class="shrink-0 text-emerald-600" />
+            <div class="flex items-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3" :data-testid="`loader-slot-${slot}`">
+              <FileSpreadsheet v-if="!(slot === 'template' ? templateFile : recheckedFile)" :size="22" class="shrink-0 text-emerald-600" />
               <div class="min-w-0 flex-1">
-                <template v-if="(slot === 'template' ? templateFile : recheckedFile)">
-                  <p class="truncate text-sm font-medium text-slate-800">{{ (slot === 'template' ? templateFile : recheckedFile)!.name }}</p>
-                  <p class="text-xs text-slate-400">{{ formatBytes((slot === 'template' ? templateFile : recheckedFile)!.size) }}</p>
-                </template>
+                <FileSourceSummary
+                  v-if="(slot === 'template' ? templateFile : recheckedFile)"
+                  :picked="(slot === 'template' ? templateFile : recheckedFile)!"
+                  :busy="busy"
+                  @switch-local="buttonOf(slot)?.openLocal()"
+                  @switch-dw="buttonOf(slot)?.openDataWarrior()"
+                />
                 <p v-else class="text-sm text-slate-400">{{ t('loader.noFile') }}</p>
               </div>
-              <button
-                type="button"
-                class="btn btn-secondary shrink-0 px-3 py-1.5 text-xs"
+              <FileSourceButton
+                :ref="(el) => (slot === 'template' ? (templateButton = el as InstanceType<typeof FileSourceButton> | null) : (recheckedButton = el as InstanceType<typeof FileSourceButton> | null))"
+                accept=".xlsx,.xls"
+                :max-mb="10"
+                button-class="btn btn-secondary shrink-0 px-3 py-1.5 text-xs"
                 :disabled="busy"
-                @click="(slot === 'template' ? templateInput : recheckedInput)?.click()"
+                :input-testid="`loader-file-${slot}`"
+                :testid="`loader-choose-${slot}`"
+                @pick="(f) => pickFile(slot, f)"
+                @problem="filePickProblem"
               >
                 {{ (slot === 'template' ? templateFile : recheckedFile) ? t('loader.changeFile') : t('loader.chooseFile') }}
-              </button>
+              </FileSourceButton>
             </div>
             <p class="mt-1 text-xs text-slate-400">{{ slot === 'template' ? t('loader.templateHint') : t('loader.recheckedHint') }}</p>
           </div>
         </div>
-        <input ref="templateInput" type="file" accept=".xlsx,.xls" class="hidden" @change="pickFile('template', $event)" />
-        <input ref="recheckedInput" type="file" accept=".xlsx,.xls" class="hidden" @change="pickFile('rechecked', $event)" />
 
         <!-- API mode: rechecker token status (existing token system) -->
         <div

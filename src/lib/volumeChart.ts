@@ -84,7 +84,18 @@ const frame = (w: number, h: number, body: string, title: string): string =>
  * Small-multiples line chart: one panel per series over the periods.
  * fmt formats a count for labels / tooltips.
  */
-export function lineChartSvg(opts: { title: string; periods: string[]; rows: Row[]; series: ChartSeries[]; fmt: (n: number) => string; width?: number }): string {
+export function lineChartSvg(opts: {
+  title: string
+  periods: string[]
+  /** Axis text per period (e.g. "Nov 2026"); defaults to the period. */
+  periodLabels?: string[]
+  /** Tooltip text per period (e.g. "November 2026 (2026-11)"); defaults to the period. */
+  periodTips?: string[]
+  rows: Row[]
+  series: ChartSeries[]
+  fmt: (n: number) => string
+  width?: number
+}): string {
   const W = opts.width || 960
   const cols = opts.series.length <= 2 ? opts.series.length || 1 : opts.series.length <= 4 ? 2 : 3
   const rowsN = Math.ceil(opts.series.length / cols) || 1
@@ -114,11 +125,11 @@ export function lineChartSvg(opts: { title: string; periods: string[]; rows: Row
     }
     const labelEvery = Math.max(1, Math.ceil(n / 6))
     opts.periods.forEach((p, j) => {
-      if (j % labelEvery === 0 || j === n - 1) parts.push(`<text x="${xAt(j).toFixed(1)}" y="${bottom + 15}" font-size="10" text-anchor="middle" fill="${TEXT_2}">${esc(p)}</text>`)
+      if (j % labelEvery === 0 || j === n - 1) parts.push(`<text x="${xAt(j).toFixed(1)}" y="${bottom + 15}" font-size="10" text-anchor="middle" fill="${TEXT_2}">${esc(opts.periodLabels?.[j] || p)}</text>`)
     })
     if (n > 1) parts.push(`<polyline fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" points="${values.map((v, j) => `${xAt(j).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ')}"/>`)
     values.forEach((v, j) => {
-      parts.push(`<circle cx="${xAt(j).toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="4" fill="${s.color}" stroke="${SURFACE}" stroke-width="2" data-tip="${esc(`${s.label} · ${opts.periods[j]}: ${opts.fmt(v)}`)}"/>`)
+      parts.push(`<circle cx="${xAt(j).toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="4" fill="${s.color}" stroke="${SURFACE}" stroke-width="2" data-tip="${esc(`${s.label} · ${opts.periodTips?.[j] || opts.periods[j]}: ${opts.fmt(v)}`)}"/>`)
     })
   })
   return frame(W, H, parts.join(''), opts.title)

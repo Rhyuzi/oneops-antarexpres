@@ -17,15 +17,19 @@ import LoadingButton from '../LoadingButton.vue'
 import { useAsyncAction } from '../../composables/useAsyncAction'
 import { formatNumber, t, type MessageKey } from '../../i18n'
 import { apiErrorMessage } from '../../i18n/systemMessages'
-import { fileToPayload, type FilePayload } from '../../lib/loaderApi'
+import type { UploadPayload } from '../../lib/loaderApi'
+import { toUploadPayload, type PickedFile } from '../../lib/dataWarriorSource'
+import FileSourceButton from '../upload/FileSourceButton.vue'
+import FileSourceSummary from '../upload/FileSourceSummary.vue'
 import { commitBulk, invalidRowsCsv, previewBulk, type BulkPreview, type BulkRow, type EmployeeMeta, type RowError } from '../../lib/employeeApi'
 
 const props = defineProps<{ meta: EmployeeMeta }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', message: string): void }>()
 
 const MAX_SHOWN = 1000
-const fileInput = ref<HTMLInputElement | null>(null)
-const payload = ref<FilePayload | null>(null)
+const sourceButton = ref<InstanceType<typeof FileSourceButton> | null>(null)
+const picked = ref<PickedFile | null>(null)
+const payload = ref<UploadPayload | null>(null)
 const createMissing = ref(false)
 const preview = ref<BulkPreview | null>(null)
 const filter = ref<'all' | 'valid' | 'invalid'>('all')
@@ -55,15 +59,12 @@ const validate = useAsyncAction(async (): Promise<void> => {
   }
 })
 
-async function pick(e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
+/** A file from the computer or from Data Warrior (the server reads a Data Warrior file itself). */
+async function pick(file: PickedFile): Promise<void> {
   result.value = ''
   error.value = ''
-  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) return void (error.value = t('employees.bulk.fileType'))
-  payload.value = await fileToPayload(file)
+  picked.value = file
+  payload.value = await toUploadPayload(file)
   await validate.run()
 }
 
@@ -118,11 +119,23 @@ function downloadInvalid(): void {
 
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-5" data-testid="bulk-body">
         <div class="flex flex-wrap items-center gap-3">
-          <LoadingButton class="btn btn-secondary" :loading="validate.pending" :loading-text="t('employees.bulk.validating')" @click="fileInput?.click()">
+          <FileSourceButton
+            ref="sourceButton"
+            accept=".xlsx,.xls,.csv"
+            :max-mb="10"
+            :loading="validate.pending"
+            :loading-text="t('employees.bulk.validating')"
+            :disabled="save.pending"
+            input-testid="bulk-file"
+            testid="bulk-choose"
+            @pick="pick"
+            @problem="(m) => (error = m)"
+          >
             <FileSpreadsheet :size="16" /> {{ payload ? t('employees.bulk.otherFile') : t('employees.bulk.chooseFile') }}
-          </LoadingButton>
-          <input ref="fileInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" data-testid="bulk-file" @change="pick" />
-          <span v-if="payload" class="truncate text-sm text-slate-600" data-testid="bulk-file-name">{{ payload.name }}</span>
+          </FileSourceButton>
+          <div v-if="picked" class="min-w-0 max-w-md flex-1" data-testid="bulk-file-name">
+            <FileSourceSummary :picked="picked" :busy="validate.pending || save.pending" @switch-local="sourceButton?.openLocal()" @switch-dw="sourceButton?.openDataWarrior()" />
+          </div>
           <label v-if="props.meta.canManageMaster" class="flex items-center gap-2 text-sm text-slate-700">
             <input v-model="createMissing" type="checkbox" class="rounded border-slate-300" :disabled="validate.pending || save.pending" data-testid="bulk-create-missing" />
             {{ t('employees.bulk.createMissing') }}

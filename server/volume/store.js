@@ -80,7 +80,14 @@ async function saveLpbResult({ wilayahId, result, fileName, dateBasis, jobId, us
  * Months stored for a wilayah (or all), each with its tier breakdown under
  * the CURRENT tier list (computed now from the aggregates).
  */
-async function listSnapshots({ wilayahId = null, periodFrom = null, periodTo = null } = {}, tiers = []) {
+/**
+ * Stored months with their tier breakdown; sort period (default, newest
+ * first) / wilayah / total, dir asc | desc.
+ * paging { page, pageSize }: one page + total; without it at most 500 months
+ * (export). Returns { snapshots, total, page, pageSize }.
+ */
+const SNAPSHOT_SORTS = { period: "s.period", wilayah: "w.name", total: "s.total_rows" };
+async function listSnapshots({ wilayahId = null, periodFrom = null, periodTo = null, sort = "period", dir = "desc" } = {}, tiers = [], paging = null) {
   const where = [];
   const params = [];
   if (wilayahId) {
@@ -96,16 +103,21 @@ async function listSnapshots({ wilayahId = null, periodFrom = null, periodTo = n
     params.push(periodTo);
   }
   const buckets = metricCatalog(tiers).filter((m) => tierBucketKeys(tiers).includes(m.key));
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const pageSize = paging ? Math.min(100, Math.max(1, Math.floor(Number(paging.pageSize)) || 12)) : 500;
+  const [{ total }] = await query(`SELECT COUNT(*) AS total FROM volume_snapshots s ${whereSql}`, params);
+  const pages = Math.max(1, Math.ceil(Number(total) / pageSize));
+  const page = paging ? Math.min(pages, Math.max(1, Math.floor(Number(paging.page)) || 1)) : 1;
   const rows = await query(
     `SELECT s.id, s.wilayah_id, w.name AS wilayah, s.period, s.file_name, s.date_basis, s.total_rows,
             s.date_min, s.date_max, s.updated_at, u.username AS uploaded_by
        FROM volume_snapshots s
        JOIN master_wilayah w ON w.id = s.wilayah_id
        LEFT JOIN users u ON u.id = s.uploaded_by
-      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY s.period DESC, w.name ASC
-      LIMIT 500`,
-    params
+      ${whereSql}
+      ORDER BY ${SNAPSHOT_SORTS[sort] || SNAPSHOT_SORTS.period} ${dir === "asc" ? "ASC" : "DESC"}, s.period DESC, w.name ASC
+      LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]
   );
   const counts = new Map();
   if (rows.length) {
@@ -117,7 +129,7 @@ async function listSnapshots({ wilayahId = null, periodFrom = null, periodTo = n
     );
     for (const a of agg) counts.set(Number(a.snapshot_id), a);
   }
-  return rows.map((r) => ({
+  const snapshots = rows.map((r) => ({
     id: Number(r.id),
     wilayahId: Number(r.wilayah_id),
     wilayah: r.wilayah,
@@ -131,6 +143,7 @@ async function listSnapshots({ wilayahId = null, periodFrom = null, periodTo = n
     updatedAt: r.updated_at,
     uploadedBy: r.uploaded_by,
   }));
+  return { snapshots, total: Number(total), page, pageSize };
 }
 
 /** One page of the pivot + totals + number of groups. */

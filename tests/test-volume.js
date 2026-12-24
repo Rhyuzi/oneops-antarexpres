@@ -575,10 +575,68 @@ async function main() {
       assert.deepStrictEqual([Math.round(exts[1].width), Math.round(exts[1].height)], [400, 300], "small image kept at its size");
     }
     const text = JSON.stringify(wb.getWorksheet("Info").getSheetValues());
-    assert.ok(text.includes("2026-06 – 2026-11") && text.includes("Destination zone: C") && text.includes("Tasikmalaya") && text.includes("1-4 KG, 5 KG"), text);
+    assert.ok(text.includes("2026-06 (June) – 2026-11 (November)") && text.includes("Destination zone: C") && text.includes("Tasikmalaya") && text.includes("1-4 KG, 5 KG"), text);
     const plain = new ExcelJS.Workbook();
     await plain.xlsx.load(await X.buildXlsx(q, expRows, null, { lang: "id", tiers: DEF }));
     assert.deepStrictEqual(plain.worksheets.map((w) => w.name), ["Pivot", "Info"], "no Charts sheet without charts");
+  });
+  await test("Wilayah + Periode → hierarchy Wilayah (group 1) → Periode (group 2): query order, SQL keeps wilayah blocks; xlsx / csv / pdf group rows", async () => {
+    const q = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "period,tujuan_kota,wilayah", metrics: "grand_total" }, { mode: "all" }, DEF);
+    assert.deepStrictEqual(q.groupBy, ["wilayah", "period", "tujuan_kota"], "wilayah first, then period, then the rest");
+    assert.ok(Q.wilayahGrouped(q));
+    assert.deepStrictEqual(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "tujuan_kota,period" }, { mode: "all" }, DEF).groupBy, ["tujuan_kota", "period"], "other selections keep their order");
+    assert.deepStrictEqual(Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "tujuan_kota,wilayah" }, { mode: "all" }, DEF).groupBy, ["tujuan_kota", "wilayah"]);
+    const sorted = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "period,wilayah", metrics: "grand_total", sort: "grand_total", dir: "desc" }, { mode: "all" }, DEF);
+    assert.ok(/ORDER BY g0 ASC, m\d DESC, g1 ASC/.test(Q.buildSummarySql(sorted, DEF).rows.sql), Q.buildSummarySql(sorted, DEF).rows.sql);
+    const byWilayah = Q.normalizeQuery({ periodFrom: "2026-06", groupBy: "period,wilayah", sort: "wilayah", dir: "desc" }, { mode: "all" }, DEF);
+    assert.ok(/ORDER BY g0 DESC, g1 ASC/.test(Q.buildSummarySql(byWilayah, DEF).rows.sql));
+    const g = Q.normalizeQuery({ periodFrom: "2026-06", periodTo: "2026-07", groupBy: "period,wilayah", metrics: "tier:1-4,grand_total" }, { mode: "all" }, DEF);
+    const rows = [
+      { wilayah: "Cianjur", period: "2026-06", "tier:1-4": 2, grand_total: 3 },
+      { wilayah: "Cianjur", period: "2026-07", "tier:1-4": 1, grand_total: 1 },
+      { wilayah: "Garut", period: "2026-06", "tier:1-4": 5, grand_total: 5 },
+    ];
+    assert.deepStrictEqual(X.columnsOf(g, "id", DEF).map((c) => c.title), ["Wilayah / Periode", "Nama Bulan", "1-4 KG", "Jumlah Resi"], "no repeated Wilayah column");
+    const csv = X.toCsv(g, rows, "id", DEF).replace(/^\ufeff/, "").trim().split("\r\n");
+    assert.deepStrictEqual(csv, ["Wilayah / Periode,Nama Bulan,1-4 KG,Jumlah Resi", "Cianjur,,,", "2026-06,Juni,2,3", "2026-07,Juli,1,1", "Garut,,,", "2026-06,Juni,5,5"]);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await X.buildXlsx(g, rows, { "tier:1-4": 8, grand_total: 9 }, { lang: "id", tiers: DEF }));
+    const ws = wb.getWorksheet("Pivot");
+    assert.deepStrictEqual([2, 3, 4, 5, 6].map((r) => ws.getRow(r).getCell(1).value), ["Cianjur", "2026-06", "2026-07", "Garut", "2026-06"]);
+    assert.ok(ws.getRow(2).font.bold && ws.getCell("A2").isMerged && ws.getCell("D2").isMerged, "group row merged, bold");
+    assert.strictEqual(ws.getRow(3).getCell(1).alignment.indent, 1, "months indented under the wilayah");
+    assert.deepStrictEqual(ws.getRow(3).values.slice(1), ["2026-06", "Juni", 2, 3]);
+    assert.deepStrictEqual(ws.getRow(7).values.slice(1), ["Grand Total", "", 8, 9]);
+    const pdf = pdfText(X.buildPdfReport(g, rows, { "tier:1-4": 8, grand_total: 9 }, { lang: "id", tiers: DEF })).join("\n");
+    assert.ok(pdf.includes("(Cianjur)") && pdf.includes("(Garut)") && pdf.includes("(Juni)"), "pdf group rows");
+    assert.ok(pdf.indexOf("(Cianjur)") < pdf.indexOf("(Juli)") && pdf.indexOf("(Juli)") < pdf.indexOf("(Garut)"), "months under their wilayah");
+  });
+  await test("month names (Nama Bulan): next to Periode in xlsx / csv / pdf, ID + EN; sheet \"Breakdown Tier\" with the stored months", async () => {
+    assert.deepStrictEqual([X.monthName("2026-11", "id"), X.monthName("2026-05", "en"), X.monthName("2026-13", "id"), X.monthName("", "en")], ["November", "May", "", ""]);
+    const q = Q.normalizeQuery({ periodFrom: "2026-10", periodTo: "2026-11", groupBy: "period,tujuan_kota", metrics: "tier:1-4,grand_total" }, { mode: "all" }, DEF);
+    assert.deepStrictEqual(X.columnsOf(q, "id", DEF).map((c) => c.title), ["Periode", "Nama Bulan", "Tujuan Kota", "1-4 KG", "Jumlah Resi"]);
+    const rows = [{ period: "2026-10", tujuan_kota: "Kota Banjar", "tier:1-4": 2, grand_total: 3 }, { period: "2026-11", tujuan_kota: "Kota Banjar", "tier:1-4": 4, grand_total: 4 }];
+    const csv = X.toCsv(q, rows, "en", DEF).replace(/^\ufeff/, "").trim().split("\r\n");
+    assert.deepStrictEqual(csv, ["Period,Month,Destination city,1-4 KG,Resi count", "2026-10,October,Kota Banjar,2,3", "2026-11,November,Kota Banjar,4,4"]);
+    const breakdown = [
+      { period: "2026-11", wilayah: "Tasikmalaya", fileName: "LPB NOV.csv", total: 5, tiers: { "tier:1-4": 3, "tier:5": 1, t_invalid: 1 } },
+      { period: "2026-10", wilayah: "Tasikmalaya", fileName: "LPB OKT.csv", total: 2, tiers: { "tier:1-4": 2 } },
+    ];
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await X.buildXlsx({ ...q, wilayahId: 7 }, rows, { grand_total: 7, "tier:1-4": 6 }, { lang: "id", tiers: DEF, breakdown }));
+    assert.deepStrictEqual(wb.worksheets.map((w) => w.name), ["Pivot", "Breakdown Tier", "Info"]);
+    assert.deepStrictEqual(wb.getWorksheet("Pivot").getRow(2).values.slice(1, 3), ["2026-10", "Oktober"]);
+    const bt = wb.getWorksheet("Breakdown Tier");
+    assert.deepStrictEqual(bt.getRow(1).values.slice(1), ["Periode", "Nama Bulan", "File", "1-4 KG", "5 KG", "6-10 KG", "11-20 KG", "21+ KG", "Berat tidak valid (<=0 / kosong)", "Di luar tier", "Jumlah Resi"]);
+    assert.deepStrictEqual(bt.getRow(2).values.slice(1), ["2026-11", "November", "LPB NOV.csv", 3, 1, 0, 0, 0, 1, 0, 5]);
+    assert.deepStrictEqual([4, 5, 6, 9, 11].map((c) => bt.getRow(4).getCell(c).value), [5, 1, 0, 1, 7]);
+    assert.strictEqual(bt.getRow(4).getCell(1).value, "Grand Total");
+    const info = JSON.stringify(wb.getWorksheet("Info").getSheetValues());
+    assert.ok(info.includes("2026-10 (Oktober) – 2026-11 (November)"), info);
+    const all = new ExcelJS.Workbook();
+    await all.xlsx.load(await X.buildXlsx(q, rows, null, { lang: "en", tiers: DEF, breakdown: [] }));
+    assert.deepStrictEqual(all.getWorksheet("Tier breakdown").getRow(1).values.slice(1, 4), ["Period", "Month", "Wilayah"], "all wilayah → Wilayah column");
+    assert.strictEqual(all.getWorksheet("Tier breakdown").getRow(2).values[1], "No stored month for this selection yet.");
   });
   await test("PDF: valid file, summary + charts (JPEG) + table; header repeated on every page; rows capped with a note", () => {
     const q = Q.normalizeQuery({ periodFrom: "2026-11", groupBy: "tujuan_kota", metrics: "tier:1-4,grand_total" }, { mode: "all" }, DEF);

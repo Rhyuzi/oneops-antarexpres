@@ -158,6 +158,10 @@ export interface LoaderJob {
   download: DownloadInfo | null
 }
 export interface FilePayload { name: string; data: string }
+/** A file kept in Data Warrior: the server reads it (access, format and size checked there). */
+export interface DataWarriorFilePayload { name: string; source: 'data_warrior'; fileId: number }
+/** What a module upload sends: the bytes of a local file, or a Data Warrior reference. */
+export type UploadPayload = FilePayload | DataWarriorFilePayload
 
 export function fileToPayload(file: File): Promise<FilePayload> {
   return new Promise((resolve, reject) => {
@@ -184,7 +188,7 @@ function tokenRequest(): { headers: Record<string, string>; sicepatUserId: strin
 }
 
 export async function startApiJob(body: {
-  template: FilePayload
+  template: UploadPayload
   /** Master Data ids — the server resolves Cust IDs / sender columns from them. */
   wilayahId: number
   kotaId: number
@@ -216,7 +220,7 @@ export async function listJobs(all = false): Promise<LoaderJob[]> {
   return (await axios.get('/api/loader/jobs', { params: all ? { scope: 'all' } : {} })).data.jobs
 }
 
-export async function precheck(body: { template: FilePayload; wilayahId: number }): Promise<Precheck> {
+export async function precheck(body: { template: UploadPayload; wilayahId: number }): Promise<Precheck> {
   return (await axios.post('/api/loader/precheck', body)).data.precheck
 }
 

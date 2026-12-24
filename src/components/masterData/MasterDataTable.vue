@@ -12,7 +12,9 @@ import { useAsyncAction, useKeyedActions } from '../../composables/useAsyncActio
 import { authStore } from '../../stores/auth'
 import { formatDateTime, formatNumber, t } from '../../i18n'
 import { apiErrorMessage } from '../../i18n/systemMessages'
-import { fileToPayload } from '../../lib/loaderApi'
+import { toUploadPayload, type PickedFile } from '../../lib/dataWarriorSource'
+import FileSourceButton from '../../components/upload/FileSourceButton.vue'
+import FileSourceSummary from '../../components/upload/FileSourceSummary.vue'
 import {
   createRow,
   deleteRow,
@@ -44,7 +46,8 @@ const wilayahOptions = ref<string[]>([])
 const masterWilayah = ref<MasterWilayahOption[]>([])
 const wilayahIdFilter = ref('')
 const canImport = computed(() => props.entity.importable !== false)
-const fileInput = ref<HTMLInputElement | null>(null)
+/** Last imported file (source badge next to the result). */
+const lastImport = ref<PickedFile | null>(null)
 const rowOps = useKeyedActions()
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
@@ -164,11 +167,12 @@ async function remove(row: MasterRow): Promise<void> {
 }
 
 // --- import ------------------------------------------------------------------------------
-const importAction = useAsyncAction(async (file: File): Promise<void> => {
+const importAction = useAsyncAction(async (file: PickedFile): Promise<void> => {
   message.value = ''
   error.value = ''
+  lastImport.value = file
   try {
-    const r = await importFile(props.entity.key, await fileToPayload(file))
+    const r = await importFile(props.entity.key, await toUploadPayload(file))
     message.value = t('masterData.imported', {
       rows: formatNumber(r.rows),
       inserted: formatNumber(r.inserted),
@@ -181,12 +185,6 @@ const importAction = useAsyncAction(async (file: File): Promise<void> => {
     error.value = apiErrorMessage(err, 'masterData.importFailed')
   }
 })
-function pickFile(e: Event): void {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (file) void importAction.run(file)
-}
 
 function cell(row: MasterRow, key: string): string {
   const v = row[key]
@@ -208,10 +206,19 @@ onMounted(() => {
       </div>
       <div v-if="canManage" class="flex flex-wrap gap-2">
         <template v-if="canImport">
-          <LoadingButton class="btn btn-secondary px-3 py-1.5 text-sm" :loading-text="t('masterData.importing')" :loading="importAction.pending" @click="fileInput?.click()">
+          <FileSourceButton
+            accept=".xlsx,.xls"
+            :max-mb="10"
+            button-class="btn btn-secondary px-3 py-1.5 text-sm"
+            :loading="importAction.pending"
+            :loading-text="t('masterData.importing')"
+            testid="master-data-import"
+            input-testid="master-data-import-input"
+            @pick="(f) => importAction.run(f)"
+            @problem="(m) => (error = m)"
+          >
             <Upload :size="15" /> {{ t('masterData.import') }}
-          </LoadingButton>
-          <input ref="fileInput" type="file" accept=".xlsx,.xls" class="hidden" @change="pickFile" />
+          </FileSourceButton>
         </template>
         <button type="button" class="btn btn-primary px-3 py-1.5 text-sm" @click="openForm(null)">
           <Plus :size="15" /> {{ t('masterData.add') }}
@@ -241,6 +248,7 @@ onMounted(() => {
     </div>
 
     <p v-if="error" class="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</p>
+    <FileSourceSummary v-if="message && lastImport" :picked="lastImport" :switches="false" />
     <p v-if="message" class="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{{ message }}</p>
 
     <div class="overflow-auto rounded-xl border border-slate-200">

@@ -93,7 +93,8 @@ function jpegInfo(buf) {
  * @param {{
  *   title: string, meta: string[], summary: Array<[string, string]>,
  *   charts: Array<{ title: string, jpeg: Buffer }>,
- *   table: { columns: Array<{ title: string, numeric: boolean }>, rows: string[][], totals?: string[] | null },
+ *   table: { columns: Array<{ title: string, numeric: boolean }>, rows: Array<string[] | { group: string }>, totals?: string[] | null },
+ *          a { group } row is drawn bold, shaded, across the whole table (Wilayah group header)
  *   note?: string, footer: string
  * }} report
  * @returns {Buffer}
@@ -163,7 +164,7 @@ function buildPdf(report) {
     const rowH = 14;
     const natural = columns.map((c, i) => {
       let w = textWidth(c.title, size, true);
-      for (const r of rows.slice(0, 300)) w = Math.max(w, textWidth(r[i], size));
+      for (const r of rows.slice(0, 300)) if (Array.isArray(r)) w = Math.max(w, textWidth(r[i], size));
       if (totals) w = Math.max(w, textWidth(totals[i], size, true));
       return Math.min(Math.max(w + 10, 36), 220);
     });
@@ -198,7 +199,25 @@ function buildPdf(report) {
       });
       y -= rowH;
     };
-    rows.forEach((r, i) => drawRow(r, false, i % 2 === 1));
+    const drawGroup = (label) => {
+      if (y - rowH * 2 < MARGIN + 16) {
+        newPage();
+        header();
+      }
+      const total = widths.reduce((a, b) => a + b, 0);
+      rect(MARGIN, y - rowH, total, rowH, 0.9);
+      text(MARGIN + 3, y - rowH + 4, fit(label, total - 6, size, true), size, true);
+      y -= rowH;
+    };
+    let stripe = 0;
+    rows.forEach((r) => {
+      if (!Array.isArray(r)) {
+        drawGroup(String(r.group));
+        stripe = 0;
+        return;
+      }
+      drawRow(r, false, stripe++ % 2 === 1);
+    });
     if (totals) drawRow(totals, true, true);
   }
   if (report.note) {

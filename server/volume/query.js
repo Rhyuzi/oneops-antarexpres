@@ -139,7 +139,7 @@ function normalizeQuery(input = {}, scope = { mode: "all" }, tiers = [], opts = 
     wilayahId = scope.wilayahId;
   }
 
-  const groupBy = [...new Set(list(input.groupBy))];
+  const groupBy = orderGroupBy([...new Set(list(input.groupBy))]);
   for (const g of groupBy) if (!ALL_GROUP_KEYS.includes(g)) throw new VolumeError(`Unknown field: ${g}.`, "VOLUME_FIELD_UNKNOWN");
   if (groupBy.length > MAX_GROUP_BY) throw new VolumeError(`At most ${MAX_GROUP_BY} fields at once.`, "VOLUME_GROUP_TOO_MANY");
 
@@ -167,6 +167,17 @@ function normalizeQuery(input = {}, scope = { mode: "all" }, tiers = [], opts = 
   const page = Math.max(1, Number.parseInt(input.page, 10) || 1);
   return { periodFrom, periodTo, wilayahId, groupBy, metrics, filters, sort, dir, page, pageSize };
 }
+
+/**
+ * Wilayah + Periode together → hierarchy: Wilayah is group 1, Periode group 2,
+ * then the other fields in the chosen order. Any other selection keeps its order.
+ */
+function orderGroupBy(list) {
+  if (!(list.includes("wilayah") && list.includes("period"))) return list;
+  return ["wilayah", "period", ...list.filter((g) => g !== "wilayah" && g !== "period")];
+}
+/** True when rows are shown / exported as Wilayah groups with Periode sub-rows. */
+const wilayahGrouped = (q) => Boolean(q && q.groupBy && q.groupBy[0] === "wilayah" && q.groupBy[1] === "period");
 
 /** WHERE clause + params shared by every query. */
 function whereOf(q) {
@@ -209,9 +220,13 @@ function buildSummarySql(q, tiers, { limit = true, maxRows = null } = {}) {
   const { alias, groupCols, groupExpr, metricCols } = selectParts(q, tiers);
   const select = [...groupCols, ...metricCols].join(", ");
   const group = groupExpr.length ? ` GROUP BY ${groupExpr.join(", ")}` : "";
-  const order = groupExpr.length
-    ? ` ORDER BY ${alias[q.sort]} ${q.dir === "asc" ? "ASC" : "DESC"}${q.groupBy.map((g) => `, ${alias[g]} ASC`).join("")}`
-    : "";
+  const dirSql = q.dir === "asc" ? "ASC" : "DESC";
+  // Grouped by Wilayah → Periode: the wilayah blocks stay together (the sort applies inside each block).
+  const order = !groupExpr.length
+    ? ""
+    : wilayahGrouped(q)
+      ? ` ORDER BY ${alias.wilayah} ${q.sort === "wilayah" ? dirSql : "ASC"}${q.sort === "wilayah" ? "" : `, ${alias[q.sort]} ${dirSql}`}${q.groupBy.slice(1).map((g) => `, ${alias[g]} ASC`).join("")}`
+      : ` ORDER BY ${alias[q.sort]} ${dirSql}${q.groupBy.map((g) => `, ${alias[g]} ASC`).join("")}`;
   let tail = "";
   const rowParams = [...params];
   if (limit && groupExpr.length) {
@@ -274,6 +289,8 @@ module.exports = {
   tierBucketKeys,
   defaultMetrics,
   normalizeQuery,
+  orderGroupBy,
+  wilayahGrouped,
   buildSummarySql,
   buildValuesSql,
   numericRow,

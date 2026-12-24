@@ -29,6 +29,10 @@ const mdAudit = require("../masterData/audit");
 
 const router = express.Router();
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const dwSource = require("../dataWarriorSource");
+// Files from Data Warrior ({ source: "data_warrior", fileId }) are read on the server with the same checks
+// (folder permission, extension, size) and then decoded like a local upload.
+const dwFile = dwSource.resolveBody("file", { module: "master_data", exts: ["xlsx","xls"], maxBytes: MAX_FILE_BYTES });
 
 function fail(res, err) {
   if (md.isMissingTable(err)) {
@@ -94,7 +98,7 @@ router.get("/:entity", async (req, res) => {
   }
 });
 
-router.post("/:entity/import", requirePermission("master_data.manage"), async (req, res) => {
+router.post("/:entity/import", requirePermission("master_data.manage"), dwFile, async (req, res) => {
   try {
     const entity = md.entityOf(req.params.entity);
     const file = decodeFile((req.body || {}).file);

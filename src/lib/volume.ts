@@ -43,6 +43,28 @@ export function addMonths(period: string, n: number): string {
   return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}`
 }
 
+/**
+ * Month name of a period in the UI language: "2026-11" → "November 2026"
+ * (style 'short' → "Nov 2026"; style 'month' → "November", for tables whose
+ * Periode column already carries the year — same as the export).
+ */
+export function monthName(period: string, lang: string, style: 'long' | 'short' | 'month' = 'long'): string {
+  if (!isPeriod(period)) return ''
+  const [y, m] = period.split('-').map(Number)
+  const opts: Intl.DateTimeFormatOptions = style === 'month' ? { month: 'long', timeZone: 'UTC' } : { month: style, year: 'numeric', timeZone: 'UTC' }
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'id-ID', opts).format(Date.UTC(y, m - 1, 1))
+}
+
+/**
+ * Wilayah + Periode together → hierarchy Wilayah (group 1) → Periode (group 2),
+ * then the other fields in the chosen order (same rule as server/volume/query.js).
+ */
+export function orderGroupBy(list: string[]): string[] {
+  if (!(list.includes('wilayah') && list.includes('period'))) return list
+  return ['wilayah', 'period', ...list.filter((g) => g !== 'wilayah' && g !== 'period')]
+}
+export const wilayahGrouped = (list: string[]): boolean => list[0] === 'wilayah' && list[1] === 'period'
+
 export function monthsBetween(a: string, b: string): number {
   const [ya, ma] = a.split('-').map(Number)
   const [yb, mb] = b.split('-').map(Number)

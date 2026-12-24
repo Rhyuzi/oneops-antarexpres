@@ -31,6 +31,9 @@ const storageDelete = require("../storageDelete");
 const folderTree = require("../folderTreeUpload");
 const deleteApproval = require("../deleteApproval");
 const dropReferensi = require("../dropReferensi");
+const dwSource = require("../dataWarriorSource");
+// Bulk folders: a names file from Data Warrior is read on the server (≤ the JSON body cap of a local file).
+const dwBulkFile = dwSource.resolveBody("file", { module: "storage", exts: ["xlsx", "xls", "csv"], maxBytes: 768 * 1024 });
 
 /**
  * Non-Super Admin delete of a protected item: create (or reuse) a pending
@@ -286,7 +289,7 @@ router.post("/folders", async (req, res) => {
  * response lists them for the notification. Same permission as creating one
  * folder (can_create_folder on the parent; root: Super Admin). One audit row.
  */
-router.post("/folders/bulk", async (req, res) => {
+router.post("/folders/bulk", dwBulkFile, async (req, res) => {
   try {
     const { parentId = null, file } = req.body || {};
     if (!file || typeof file !== "object" || typeof file.data !== "string" || !file.data) {

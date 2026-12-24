@@ -70,6 +70,7 @@ const ACTIONS = {
   FOLDER_DELETE: "folder.delete",
   FILE_UPLOAD: "file.upload",
   FILE_DOWNLOAD: "file.download",
+  FILE_USED_AS_INPUT: "file.used_as_input",
   FILE_PREVIEW: "file.preview",
   FILE_RENAME: "file.rename",
   FILE_MOVE: "file.move",
@@ -261,6 +262,9 @@ async function lookupActor(userId) {
 // Descriptions (also used for legacy rows that never stored one)
 // ---------------------------------------------------------------------------
 
+/** Module that read a Data Warrior file as its upload (file.used_as_input). */
+const USED_BY = { number_rechecking: "Number Rechecking", loader: "3PL Loader", employee: "Data Karyawan", incentive: "Insentif", master_data: "Master Data", storage: "bulk folders", volume: "Volume & Tier Analyzer" };
+
 function describe(action, d, entityId) {
   const x = d || {};
   const who = x.username ? `@${x.username}` : entityId ? `#${entityId}` : "";
@@ -318,6 +322,7 @@ function describe(action, d, entityId) {
     case "file.upload": return `Uploaded "${x.file_name || entityId}"${x.source === "drop" ? " (drag & drop)" : x.source === "paste" ? " (paste)" : x.source === "employee_form" ? " (employee detail form)" : ""}${x.no_referensi || x.serial_number ? ` with reference number "${x.no_referensi || x.serial_number}"` : ""}`;
     case "storage.settings_update": return `Turned ${x.drop_referensi_enabled || x.drop_serial_enabled ? "on" : "off"} the reference number mode for dropped folders`;
     case "file.download": return `Downloaded "${x.file_name || entityId}"`;
+    case "file.used_as_input": return `Used "${x.file_name || entityId}" as the upload of ${USED_BY[x.used_by] || "a module"}`;
     case "file.preview": return `Previewed "${x.file_name || entityId}"`;
     case "file.rename": return `Renamed file "${x.from || ""}" → "${x.to || ""}"`;
     case "file.move": return x.to_path ? `Moved file "${x.file_name || entityId}" from "${x.from_path}" to "${x.to_path}"` : `Moved file "${x.file_name || entityId}"`;
@@ -429,6 +434,11 @@ async function logAudit(e) {
   if (after === undefined && "after" in details) after = details.after;
   delete details.before;
   delete details.after;
+  // Upload source of the request (local / data_warrior — server/dataWarriorSource.js).
+  if (req && req.fileSources && details.file_source === undefined && action !== "file.used_as_input") {
+    const source = require("./dataWarriorSource").fileSourceOf(req);
+    if (source) details.file_source = source;
+  }
 
   const actorId = (e && e.userId) || (req && req.user && req.user.id) || null;
   let actor = (e && e.actor) || null;

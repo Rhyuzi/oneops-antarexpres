@@ -81,12 +81,20 @@ export async function getTiers(): Promise<TierState> {
 export async function saveTiers(tiers: string[]): Promise<Tier[]> {
   return (await axios.put('/api/volume/tiers', { tiers })).data.tiers
 }
-export async function getSnapshots(params: { wilayahId?: number | null; periodFrom?: string; periodTo?: string }): Promise<VolumeSnapshot[]> {
+export interface SnapshotPage { snapshots: VolumeSnapshot[]; total: number; page: number; pageSize: number }
+/** One page of the monthly tier breakdown (newest month first). */
+export type SnapshotSort = 'period' | 'wilayah' | 'total'
+export async function getSnapshots(params: { wilayahId?: number | null; periodFrom?: string; periodTo?: string; page?: number; pageSize?: number; sort?: SnapshotSort; dir?: 'asc' | 'desc' }): Promise<SnapshotPage> {
   const p: Record<string, string | number> = {}
   if (params.wilayahId) p.wilayahId = params.wilayahId
   if (params.periodFrom) p.periodFrom = params.periodFrom
   if (params.periodTo) p.periodTo = params.periodTo
-  return (await axios.get('/api/volume/snapshots', { params: p })).data.snapshots
+  if (params.page) p.page = params.page
+  if (params.pageSize) p.pageSize = params.pageSize
+  if (params.sort) p.sort = params.sort
+  if (params.dir) p.dir = params.dir
+  const d = (await axios.get('/api/volume/snapshots', { params: p })).data
+  return { snapshots: d.snapshots, total: d.total, page: d.page, pageSize: d.pageSize }
 }
 export async function getPivot(q: PivotQuery): Promise<PivotResult> {
   const d = (await axios.get('/api/volume/summary', { params: queryParams(q) })).data
@@ -115,6 +123,10 @@ export async function uploadLpb(
     })
   ).data
   return d.job
+}
+/** LPB kept in Data Warrior: the server checks access / format / size and streams it from storage. */
+export async function uploadLpbFromDataWarrior(fileId: number, opts: { wilayahId: number; dateBasis: DateBasis }): Promise<VolumeJob> {
+  return (await axios.post('/api/volume/uploads/data-warrior', { fileId, wilayahId: opts.wilayahId, dateBasis: opts.dateBasis }, { timeout: 0 })).data.job
 }
 export async function listJobs(): Promise<VolumeJob[]> {
   return (await axios.get('/api/volume/jobs')).data.jobs
