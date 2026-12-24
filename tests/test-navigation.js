@@ -99,14 +99,14 @@ const shape = (sections) => sections.map((s) => [s.key, s.items.map((i) => i.nam
     const s = nav.buildNavSections(access([], true));
     assert.deepStrictEqual(shape(s), [
       ["pinned", ["data-warrior"]],
-      ["operations", ["number-rechecking", "kodepos-loader", "loader-scan", "loader-scan-history"]],
+      ["operations", ["number-rechecking", "kodepos-loader", "loader-scan", "loader-scan-history", "volume-analyzer"]],
       ["hrFinance", ["incentive", "employees"]],
       ["masterData", ["master-data-hubs", "master-data-kota-wilayah", "master-data-kodepos", "master-data-wilayah", "master-data-cust-id", "master-data-wilayah-kota", "master-data-audit"]],
       ["access", ["access-management-roles", "access-management-accounts", "audit-trail"]],
     ]);
     assert.deepStrictEqual(s.map((x) => x.label), [null, "nav.groupOperations", "nav.groupHrFinance", "nav.masterData", "nav.accessManagement"]);
   });
-  await test("every module of the old sidebar (commit 0525da9, before the regrouping) is still there exactly once, plus Riwayat scan resi", async () => {
+  await test("every module of the old sidebar (commit 0525da9, before the regrouping) is still there exactly once, plus Riwayat scan resi and the Volume & Tier Analyzer", async () => {
     const names = nav.NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.name));
     assert.strictEqual(new Set(names).size, names.length, "no item doubled");
     let old;
@@ -120,7 +120,7 @@ const shape = (sections) => sections.map((s) => [s.key, s.items.map((i) => i.nam
       assert.ok(before.length >= 16, `old sidebar parsed: ${before}`);
       assert.deepStrictEqual(before.filter((n) => !names.includes(n)), [], "nothing lost");
     }
-    assert.strictEqual(names.length, 17);
+    assert.strictEqual(names.length, 18);
   });
   await test("leader_hub (scan keys of migration 028, no history): only the scan entry — no Data Warrior, no history", async () => {
     const s = nav.buildNavSections(access(["scan_resi.view", "scan_resi.scan", "scan_resi.export", "scan_resi.delete"]));
@@ -166,7 +166,7 @@ const shape = (sections) => sections.map((s) => [s.key, s.items.map((i) => i.nam
     const html = await render(SidebarNav, { sections, activeName: "loader-scan" });
     const links = [...html.matchAll(/data-nav="([^"]+)"/g)].map((m) => m[1]);
     assert.strictEqual(links[0], "data-warrior");
-    assert.strictEqual(links.length, 17);
+    assert.strictEqual(links.length, 18);
     const labels = [...html.matchAll(/data-testid="nav-section-label"[^>]*>\s*([^<]+?)\s*</g)].map((m) => m[1]);
     assert.deepStrictEqual(labels, ["OPERASIONAL &amp; SCAN", "SDM &amp; KEUANGAN", "MASTER DATA", "MANAJEMEN AKSES"]);
     const first = html.slice(html.indexOf('data-section="pinned"'), html.indexOf('data-section="operations"'));
@@ -191,7 +191,7 @@ const shape = (sections) => sections.map((s) => [s.key, s.items.map((i) => i.nam
   });
   await test("dense rows: py-1.5 links, space-y-0.5 lists (was py-2.5 / space-y-1)", async () => {
     const html = await render(SidebarNav, { sections, activeName: null });
-    assert.strictEqual((html.match(/class="[^"]*\bpy-1\.5\b[^"]*"[^>]*data-nav=/g) || []).length, 17);
+    assert.strictEqual((html.match(/class="[^"]*\bpy-1\.5\b[^"]*"[^>]*data-nav=/g) || []).length, 18);
     assert.ok(!/py-2\.5/.test(html) && html.includes("space-y-0.5"));
   });
   await test("compact (collapsed sidebar): icons only — no labels, names as tooltips, dividers between sections", async () => {

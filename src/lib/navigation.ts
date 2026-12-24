@@ -3,7 +3,8 @@
  * unit-tested in tests/test-navigation.js).
  *
  *   (no label)            Data Warrior — urgent for many roles, always on top, on its own
- *   OPERASIONAL & SCAN    Pengecekan Ulang Nomor, Loader Kodepos, Scan resi 3PL, Riwayat scan resi
+ *   OPERASIONAL & SCAN    Pengecekan Ulang Nomor, Loader Kodepos, Scan resi 3PL, Riwayat scan resi,
+ *                         Volume & Tier Analyzer
  *   SDM & KEUANGAN        Insentif, Data Karyawan
  *   MASTER DATA           loader reference data (+ its audit trail)
  *   MANAJEMEN AKSES       Roles & Permissions (super admin), Accounts, Audit Trail
@@ -15,6 +16,7 @@
  */
 import {
   BadgeDollarSign,
+  BarChart3,
   Building2,
   Database,
   Hash,
@@ -68,6 +70,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { name: 'loader-scan', label: 'nav.loaderScan', icon: ScanLine, requires: ['scan_resi.view'] },
       // The history API sits behind the scan_resi.view mount too.
       { name: 'loader-scan-history', label: 'nav.loaderScanHistory', icon: History, requires: ['scan_resi.view', 'scan_resi.history'] },
+      { name: 'volume-analyzer', label: 'nav.volumeAnalyzer', icon: BarChart3, requires: ['volume.view'] },
     ],
   },
   {

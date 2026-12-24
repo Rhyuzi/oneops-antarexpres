@@ -96,6 +96,7 @@ const MODULE_LABELS = {
   incentive: "Insentif",
   employee: "Data Karyawan",
   scan_resi: "Scan Resi 3PL",
+  volume: "Volume & Tier Analyzer",
   system: "System",
   other: "Other",
 };
@@ -124,6 +125,7 @@ const MODULE_RULES = [
   ["master_data.*", "master_data"],
   ["incentive.*", "incentive"],
   ["employee.*", "employee"],
+  ["volume.*", "volume"],
   ["smtp.*", "system"],
 ].map(([pattern, module]) => ({
   prefix: pattern.endsWith("*"),
@@ -344,6 +346,14 @@ function describe(action, d, entityId) {
     case "account.scan_scope_updated": return (x.scope_to ? `Set the scan wilayah of ${who} to ${x.scope_to}` : `Removed the scan wilayah of ${who}`).trim();
     case "loader.scan_history_exported": return `Exported ${x.rows || 0} resi from the scan history ${x.date_from === x.date_to ? x.date_from || "?" : `${x.date_from || "?"} – ${x.date_to || "?"}`}${x.wilayah ? ` (${x.wilayah}${x.cabang ? ` / ${x.cabang}` : ""})` : ""}, ${x.status || "all"}`;
     case "loader.scan_history_deleted": return `Deleted ${x.deleted || 0} resi from the scan history ${x.date_from === x.date_to ? x.date_from || "?" : `${x.date_from || "?"} – ${x.date_to || "?"}`}${x.wilayah ? ` (${x.wilayah}${x.cabang ? ` / ${x.cabang}` : ""})` : ""}, ${x.status || "all"}${x.q ? `, search "${x.q}"` : ""} — all matching${x.skipped ? `, ${x.skipped} skipped` : ""}`;
+    case "volume.upload_queued": return `Queued LPB file "${x.file_name || "?"}" (${x.wilayah || "?"}, ${x.format || "?"}, ${Math.round((x.file_size || 0) / 1048576)} MB) for the volume analyzer`;
+    case "volume.upload_processed": return `Processed LPB file "${x.file_name || "?"}" for ${x.wilayah || "?"}: ${x.rows || 0} resi in ${(x.periods || []).join(", ") || "?"}${x.invalid ? `, ${x.invalid} with invalid weight` : ""}`;
+    case "volume.upload_failed": return `LPB file "${x.file_name || "?"}" (${x.wilayah || "?"}) could not be processed: ${x.code || "?"}`;
+    case "volume.period_replaced": return `Replaced the volume data of ${x.wilayah || "?"} ${x.period || "?"} with "${x.file_name || "?"}"`;
+    case "volume.tiers_updated": return `Changed the weight tiers to ${x.tiers || "?"} (${x.count || 0} tiers)`;
+    case "volume.exported": return `Exported ${x.rows || 0} aggregated volume rows${x.charts ? ` with ${x.charts} chart(s)` : ""} (${x.format || "?"}) of ${x.wilayah || "all wilayah"}, ${x.period_from === x.period_to ? x.period_from || "?" : `${x.period_from || "?"} – ${x.period_to || "?"}`}${(x.group_by || []).length ? ` by ${x.group_by.join(", ")}` : ""}`;
+    case "volume.preset_saved": return `Saved volume preset "${x.name || "?"}"${x.shared ? " (shared)" : ""}`;
+    case "volume.preset_deleted": return `Deleted volume preset "${x.name || "?"}"`;
     case "loader.scan_exported": return `Exported ${x.rows || 0} scanned resi of ${x.wilayah || "?"} / ${x.cabang || "?"} (${x.date || "?"}, ${x.status || "all"})`;
     case "loader.hubs_imported": return `Imported gerai/HUB master${x.file ? ` "${x.file}"` : ""}`;
     case "master_data.create": return `Master Data: created ${x.entity_label || x.entity || "record"} "${x.record_key || entityId || "?"}"`;

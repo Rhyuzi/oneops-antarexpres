@@ -33,6 +33,7 @@ const masterDataRouter = require("./routes/masterData");
 const incentiveRouter = require("./routes/incentive");
 const employeesRouter = require("./routes/employees");
 const employeeDetailPublicRouter = require("./routes/employeeDetailPublic");
+const volumeRouter = require("./routes/volume");
 const { auditHealth } = require("./audit");
 
 const app = express();
@@ -44,7 +45,7 @@ app.disable("x-powered-by");
 // so anonymous clients can never make the server parse large bodies.
 const jsonDefault = express.json({ limit: "1mb" });
 // Loader / Master Data mount their own (larger) JSON parser after auth: Excel files travel as base64.
-app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/loader-scan/") || req.path.startsWith("/api/master-data/") || req.path.startsWith("/api/incentive/") || req.path.startsWith("/api/employees") || req.path.startsWith("/api/public/employee-detail/") ? next() : jsonDefault(req, res, next)));
+app.use((req, res, next) => (req.path.startsWith("/api/loader/") || req.path.startsWith("/api/loader-scan/") || req.path.startsWith("/api/master-data/") || req.path.startsWith("/api/incentive/") || req.path.startsWith("/api/employees") || req.path.startsWith("/api/public/employee-detail/") || req.path.startsWith("/api/volume/") ? next() : jsonDefault(req, res, next)));
 
 // The frontend is served same-origin (Vite dev proxy / production static),
 // so permissive CORS is unnecessary — removed from the original proxy.
@@ -122,6 +123,10 @@ app.use("/api/master-data", auth.requireAuth, requirePermission("master_data.vie
 app.use("/api/incentive", auth.requireAuth, requirePermission("incentive.view"), express.json({ limit: "30mb" }), incentiveRouter);
 // Data Karyawan: create + bulk upload (employee.view; .create / .manage_master per route). Files as base64.
 app.use("/api/employees", auth.requireAuth, requirePermission("employee.view"), express.json({ limit: "30mb" }), employeesRouter);
+// Volume, Tier & Custom Data Analyzer: LPB files arrive as a raw (octet-stream) body that
+// the route streams to a temp file AFTER auth + permission; its JSON parsers run there too
+// (256 kb; 16 mb only for an export with chart images, after volume.export).
+app.use("/api/volume", auth.requireAuth, requirePermission("volume.view"), volumeRouter);
 // Number Rechecking proxy. Its auth + module gates live ON the /awb-detail
 // route inside the router — never put middleware on a bare "/api" mount,
 // or it runs for every /api/* request (that bug blocked password reset).
@@ -170,6 +175,8 @@ async function start() {
   // Loader API jobs live in memory: any left "running"/"paused" by a previous
   // process can't continue → mark them interrupted (history stays accurate).
   await require("./loader/jobs").markInterruptedJobs();
+  // Volume analyzer: jobs of a stopped process failed, orphan temp uploads deleted.
+  await require("./volume/queue").recoverJobs();
 
   app.listen(PORT, () => {
     console.log(`[oneops] backend listening on http://localhost:${PORT}`);

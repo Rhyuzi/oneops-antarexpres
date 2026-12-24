@@ -1,0 +1,169 @@
+/**
+ * Volume, Tier & Custom Data Analyzer API client (server/routes/volume.js).
+ * Uses the normal AX Core session only (axios defaults) — never the SiCepat
+ * rechecker tokens. The browser only ever receives aggregated data.
+ */
+import axios from 'axios'
+import { queryParams, type DateBasis, type JobStatus, type MetricKind, type PivotQuery, type Tier } from './volume'
+
+export interface VolumeScope { mode: 'all' | 'missing' | 'scoped'; wilayahId?: number; wilayahName?: string | null }
+export interface VolumeMetric { key: string; kind: MetricKind; tier?: Tier; bucket?: boolean }
+export interface VolumeOptions {
+  scope: VolumeScope
+  wilayah: Array<{ id: number; name: string; destCode: string | null }>
+  dimensions: Array<{ key: string; header: string }>
+  metrics: VolumeMetric[]
+  tiers: Tier[]
+  tiersDefault: boolean
+  defaultMetrics: string[]
+  presets: Array<{ key: string; groupBy: string[]; metrics: string[] }>
+  limits: { maxUploadMb: number; exportMaxRows: number; pdfMaxRows: number; maxTiers: number; concurrency: number }
+}
+export interface VolumeSnapshot {
+  id: number
+  wilayahId: number
+  wilayah: string
+  period: string
+  fileName: string | null
+  dateBasis: DateBasis | null
+  total: number
+  /** tier bucket key (tier:<id>, t_invalid, t_unmatched) → shipment rows */
+  tiers: Record<string, number>
+  dateMin: string | null
+  dateMax: string | null
+  updatedAt: string | null
+  uploadedBy: string | null
+}
+export interface VolumeJob {
+  id: string
+  status: JobStatus
+  fileName: string
+  fileSize: number
+  wilayahId: number | null
+  wilayah: string | null
+  dateBasis: DateBasis | null
+  progress: number
+  rowsRead: number
+  position: number
+  summary: null | {
+    counts?: { rows: number; blank: number; duplicate: number; noDate: number; invalid: number; lossyResi?: number }
+    periods?: Array<{ period: string; rows: number; invalid: number; dateMin: string; dateMax: string; groups: number }>
+    replaced?: Array<{ period: string; rows: number; fileName?: string | null }>
+  }
+  error: null | { code: string; message: string }
+  createdAt: string | null
+  finishedAt: string | null
+  mine: boolean
+  user?: string | null
+}
+export type PivotRow = Record<string, string | number | null>
+export interface PivotResult { rows: PivotRow[]; total: number; totals: PivotRow; page: number; pageSize: number }
+export interface VolumePreset { id: number; name: string; shared: boolean; owner: string | null; mine: boolean; groupBy: string[]; metrics: string[]; filters: Record<string, string[]> }
+export interface TierState { tiers: Tier[]; isDefault: boolean; updatedAt: string | null; canManage: boolean }
+export interface ChartData {
+  tiers: Tier[]
+  metrics: string[]
+  byPeriod: PivotRow[]
+  byCategory: null | { dim: string; rows: PivotRow[]; other: PivotRow | null; groups: number }
+  totals: PivotRow
+}
+/** A chart rasterized in the browser for the export (base64, no data: prefix). */
+export interface ChartImage { title: string; png?: string; jpeg?: string }
+export type ExportFormat = 'xlsx' | 'pdf' | 'csv'
+
+export async function getVolumeOptions(): Promise<VolumeOptions> {
+  return (await axios.get('/api/volume/options')).data
+}
+export async function getTiers(): Promise<TierState> {
+  const d = (await axios.get('/api/volume/tiers')).data
+  return { tiers: d.tiers, isDefault: d.isDefault, updatedAt: d.updatedAt, canManage: d.canManage }
+}
+export async function saveTiers(tiers: string[]): Promise<Tier[]> {
+  return (await axios.put('/api/volume/tiers', { tiers })).data.tiers
+}
+export async function getSnapshots(params: { wilayahId?: number | null; periodFrom?: string; periodTo?: string }): Promise<VolumeSnapshot[]> {
+  const p: Record<string, string | number> = {}
+  if (params.wilayahId) p.wilayahId = params.wilayahId
+  if (params.periodFrom) p.periodFrom = params.periodFrom
+  if (params.periodTo) p.periodTo = params.periodTo
+  return (await axios.get('/api/volume/snapshots', { params: p })).data.snapshots
+}
+export async function getPivot(q: PivotQuery): Promise<PivotResult> {
+  const d = (await axios.get('/api/volume/summary', { params: queryParams(q) })).data
+  return { rows: d.rows, total: d.total, totals: d.totals, page: d.page, pageSize: d.pageSize }
+}
+export async function getChart(q: PivotQuery): Promise<ChartData> {
+  const d = (await axios.get('/api/volume/chart', { params: queryParams(q) })).data
+  return { tiers: d.tiers, metrics: d.metrics, byPeriod: d.byPeriod, byCategory: d.byCategory, totals: d.totals }
+}
+export async function getFieldValues(q: PivotQuery, dim: string, search = ''): Promise<Array<{ value: string; rows: number }>> {
+  return (await axios.get('/api/volume/values', { params: { ...queryParams(q), dim, q: search } })).data.values
+}
+
+/** Raw body upload (no base64, no JSON): the server streams it to a temp file. */
+export async function uploadLpb(
+  file: File,
+  opts: { wilayahId: number; dateBasis: DateBasis },
+  onProgress?: (pct: number) => void
+): Promise<VolumeJob> {
+  const d = (
+    await axios.post('/api/volume/uploads', file, {
+      params: { wilayahId: opts.wilayahId, dateBasis: opts.dateBasis, fileName: file.name },
+      headers: { 'Content-Type': 'application/octet-stream' },
+      onUploadProgress: (e) => onProgress && e.total && onProgress(Math.round((e.loaded / e.total) * 100)),
+      timeout: 0,
+    })
+  ).data
+  return d.job
+}
+export async function listJobs(): Promise<VolumeJob[]> {
+  return (await axios.get('/api/volume/jobs')).data.jobs
+}
+
+export async function listPresets(): Promise<VolumePreset[]> {
+  return (await axios.get('/api/volume/presets')).data.presets
+}
+export async function savePreset(p: { name: string; groupBy: string[]; metrics: string[]; filters: Record<string, string[]>; shared: boolean }): Promise<VolumePreset> {
+  return (await axios.post('/api/volume/presets', p)).data.preset
+}
+export async function deletePreset(id: number): Promise<void> {
+  await axios.delete(`/api/volume/presets/${id}`)
+}
+
+/**
+ * Aggregated export (chosen fields / metrics / months) with the chart images
+ * (xlsx: PNG on a "Diagram" sheet, pdf: JPEG in the report); the server names the file.
+ */
+export async function exportPivot(q: PivotQuery, format: ExportFormat, lang: string, charts: ChartImage[] = []): Promise<void> {
+  let resp
+  try {
+    resp = await axios.post(
+      '/api/volume/export',
+      { ...q, page: undefined, pageSize: undefined, format, lang, charts: format === 'csv' ? undefined : charts },
+      { responseType: 'blob', timeout: 0 }
+    )
+  } catch (err) {
+    const e = err as { response?: { data?: unknown } }
+    const data = e.response && e.response.data
+    if (data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await data.text())
+        if (e.response) e.response.data = parsed
+      } catch {
+        /* keep the original error */
+      }
+    }
+    throw err
+  }
+  const cd = String(resp.headers['content-disposition'] || '')
+  const m = /filename="([^"]+)"/.exec(cd)
+  const name = m ? m[1] : `AXCore-Volume.${format}`
+  const url = URL.createObjectURL(resp.data as Blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

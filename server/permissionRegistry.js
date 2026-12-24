@@ -284,6 +284,37 @@ const PERMISSIONS = [
     description: "Delete every scanned resi that matches the scan history filter (all pages, processed and not processed) in one action; needs Scan history too",
   },
 
+  // --- Volume, Tier & Custom Data Analyzer (migration 032) -----------------
+  // Aggregates of the LPB TSI files only; a leader hub sees its own wilayah.
+  {
+    key: "volume.view",
+    module: "volume",
+    feature: "Access module",
+    action: "view",
+    description: "Open the Volume & Tier Analyzer: monthly tier breakdown, pivot and charts by field, saved presets (a leader hub only sees its own wilayah)",
+  },
+  {
+    key: "volume.upload",
+    module: "volume",
+    feature: "Upload LPB files",
+    action: "upload",
+    description: "Upload LPB TSI files (.xlsx / .csv) to the processing queue; a month uploaded again replaces that month",
+  },
+  {
+    key: "volume.export",
+    module: "volume",
+    feature: "Export pivot & charts",
+    action: "download",
+    description: "Download the aggregated pivot with its charts (chosen fields, metrics and periods) as .xlsx / .pdf, or the table as .csv — never raw rows",
+  },
+  {
+    key: "volume.manage_tiers",
+    module: "volume",
+    feature: "Manage weight tiers",
+    action: "edit",
+    description: "Change the weight tiers (e.g. 1-2, 3, 8+) used by every pivot, chart and export; applied at once to all stored months",
+  },
+
   // --- Master Data: loader reference data (gerai/HUB, Kota_Tujuan → wilayah, kodepos)
   // The 3PL Loader only READS these (loader.view); every change happens here.
   {
@@ -409,6 +440,7 @@ const MODULE_LABELS = {
   audit_trail: "Audit Trail",
   loader: "3PL Loader",
   scan_resi: "Scan Resi 3PL",
+  volume: "Volume & Tier Analyzer",
   master_data: "Master Data",
   incentive: "Insentif",
   employee: "Data Karyawan",

@@ -89,6 +89,13 @@ const routes = [
         meta: { titleKey: 'nav.loaderScanHistory', permission: 'scan_resi.history' },
       },
       {
+        // Volume, Tier & Custom Data Analyzer (aggregates of LPB TSI files).
+        path: 'volume-analyzer',
+        name: 'volume-analyzer',
+        component: () => import('../views/VolumeAnalyzerView.vue'),
+        meta: { titleKey: 'nav.volumeAnalyzer', permission: 'volume.view' },
+      },
+      {
         path: 'incentive',
         name: 'incentive',
         component: () => import('../views/IncentiveView.vue'),

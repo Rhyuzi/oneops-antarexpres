@@ -1,0 +1,305 @@
+/**
+ * Volume analyzer charts — pure SVG builders (unit-tested in
+ * tests/test-volume.js). The same SVG is shown on the page and rasterized
+ * (PNG for .xlsx, JPEG for .pdf) for the export, so the file shows exactly
+ * what the user saw. Input is the aggregated chart data of /api/volume/chart
+ * — never raw rows.
+ *
+ * Colour: tiers are ORDINAL (1-2 < 3 < 8+), so they take one hue light→dark
+ * (blue ramp, validated ordinal: monotone lightness, visible step gaps, light
+ * end ≥ 2:1 on white). The ramp has 5 distinguishable steps: with more than
+ * 5 tiers the 5th series is "≥ <min of tier 5> KG" (the rest folded) — the
+ * table keeps every tier. Invalid / outside-the-tiers are neutral greys.
+ * Every series is named in a legend; each mark has a hover text (data-tip).
+ *
+ *   line  small multiples: one panel per series, each with its own y scale
+ *         (the tiers differ by orders of magnitude; one shared axis would
+ *         flatten every small tier)
+ *   bar   vertical bars, one colour per bar: per category (biggest first) when a
+ *         field is grouped, else one bar per tier; dashed grid, Y values in pills
+ *   pie   donut of the tier share of the Grand Total
+ */
+import type { Tier } from './volume'
+
+export const TIER_RAMP = ['#84b9f3', '#519ced', '#257de0', '#1b64be', '#0f4a96'] as const
+export const INVALID_COLOR = '#a3a3a3'
+export const UNMATCHED_COLOR = '#5c5c5c'
+const SURFACE = '#ffffff'
+const TEXT = '#1e293b'
+const TEXT_2 = '#64748b'
+const GRID = '#e2e8f0'
+const FONT = "Inter, 'Segoe UI', Arial, sans-serif"
+
+export interface ChartSeries { key: string; label: string; color: string; keys: string[] }
+export type Row = Record<string, string | number | null>
+export interface ChartLabels { invalid: string; unmatched: string; folded: (min: string) => string; other: string; empty: string; total: string }
+
+const esc = (s: unknown): string => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
+const num = (v: unknown): number => (Number.isFinite(Number(v)) ? Number(v) : 0)
+
+/** Ramp steps for n ordinal series, spread over the 5 validated steps. */
+export function rampFor(n: number): string[] {
+  if (n <= 0) return []
+  if (n === 1) return [TIER_RAMP[2]]
+  return Array.from({ length: n }, (_, i) => TIER_RAMP[Math.round((i * (TIER_RAMP.length - 1)) / (n - 1))])
+}
+
+/**
+ * Chart series for a tier list: ≤ 5 tier series (the rest folded into the 5th),
+ * then invalid and outside-the-tiers — each only when it has a value in `totals`.
+ */
+export function chartSeries(tiers: Tier[], totals: Row, L: ChartLabels): ChartSeries[] {
+  const keyOf = (t: Tier): string => `tier:${t.id}`
+  let groups: Array<{ label: string; keys: string[] }>
+  if (tiers.length <= TIER_RAMP.length) groups = tiers.map((t) => ({ label: t.label, keys: [keyOf(t)] }))
+  else {
+    const head = tiers.slice(0, TIER_RAMP.length - 1)
+    const rest = tiers.slice(TIER_RAMP.length - 1)
+    groups = [...head.map((t) => ({ label: t.label, keys: [keyOf(t)] })), { label: L.folded(String(rest[0].min).replace(/\.0+$/, '')), keys: rest.map(keyOf) }]
+  }
+  const colors = rampFor(groups.length)
+  const out: ChartSeries[] = groups.map((g, i) => ({ key: g.keys.length > 1 ? 'tier:rest' : g.keys[0], label: g.label, color: colors[i], keys: g.keys }))
+  if (num(totals.t_invalid)) out.push({ key: 't_invalid', label: L.invalid, color: INVALID_COLOR, keys: ['t_invalid'] })
+  if (num(totals.t_unmatched)) out.push({ key: 't_unmatched', label: L.unmatched, color: UNMATCHED_COLOR, keys: ['t_unmatched'] })
+  return out
+}
+
+/** Value of a series in a row (folded series = sum of its tiers). */
+export const seriesValue = (row: Row, s: ChartSeries): number => s.keys.reduce((a, k) => a + num(row[k]), 0)
+
+/** Rounded "nice" axis maximum and tick step. */
+export function niceScale(max: number, ticks = 4): { max: number; step: number } {
+  if (!(max > 0)) return { max: 1, step: 1 }
+  const raw = max / ticks
+  const pow = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) as number
+  return { max: Math.ceil(max / step) * step, step }
+}
+
+
+const frame = (w: number, h: number, body: string, title: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="${FONT}" role="img" aria-label="${esc(title)}"><rect width="${w}" height="${h}" fill="${SURFACE}"/>${body}</svg>`
+
+/**
+ * Small-multiples line chart: one panel per series over the periods.
+ * fmt formats a count for labels / tooltips.
+ */
+export function lineChartSvg(opts: { title: string; periods: string[]; rows: Row[]; series: ChartSeries[]; fmt: (n: number) => string; width?: number }): string {
+  const W = opts.width || 960
+  const cols = opts.series.length <= 2 ? opts.series.length || 1 : opts.series.length <= 4 ? 2 : 3
+  const rowsN = Math.ceil(opts.series.length / cols) || 1
+  const panelW = (W - 32 - (cols - 1) * 24) / cols
+  const panelH = 170
+  const H = 16 + rowsN * (panelH + 24)
+  const parts: string[] = []
+  const n = opts.periods.length
+  opts.series.forEach((s, i) => {
+    const px = 16 + (i % cols) * (panelW + 24)
+    const py = 16 + Math.floor(i / cols) * (panelH + 24)
+    const values = opts.rows.map((r) => seriesValue(r, s))
+    const { max, step } = niceScale(Math.max(...values, 0), 3)
+    const left = px + 52
+    const right = px + panelW - 12
+    const top = py + 34
+    const bottom = py + panelH - 22
+    const xAt = (j: number): number => (n <= 1 ? (left + right) / 2 : left + ((right - left) * j) / (n - 1))
+    const yAt = (v: number): number => bottom - ((bottom - top) * v) / max
+    const total = values.reduce((a, b) => a + b, 0)
+    parts.push(`<text x="${px}" y="${py + 14}" font-size="13" font-weight="700" fill="${TEXT}">${esc(s.label)}</text>`)
+    parts.push(`<text x="${px + panelW - 4}" y="${py + 14}" font-size="12" text-anchor="end" fill="${TEXT_2}">${esc(opts.fmt(total))}</text>`)
+    for (let v = 0; v <= max + 1e-9; v += step) {
+      const y = yAt(v)
+      parts.push(`<line x1="${left}" x2="${right}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${GRID}" stroke-width="1" stroke-dasharray="5 4"/>`)
+      parts.push(`<text x="${left - 6}" y="${(y + 4).toFixed(1)}" font-size="10" text-anchor="end" fill="${TEXT_2}">${esc(opts.fmt(v))}</text>`)
+    }
+    const labelEvery = Math.max(1, Math.ceil(n / 6))
+    opts.periods.forEach((p, j) => {
+      if (j % labelEvery === 0 || j === n - 1) parts.push(`<text x="${xAt(j).toFixed(1)}" y="${bottom + 15}" font-size="10" text-anchor="middle" fill="${TEXT_2}">${esc(p)}</text>`)
+    })
+    if (n > 1) parts.push(`<polyline fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" points="${values.map((v, j) => `${xAt(j).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ')}"/>`)
+    values.forEach((v, j) => {
+      parts.push(`<circle cx="${xAt(j).toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="4" fill="${s.color}" stroke="${SURFACE}" stroke-width="2" data-tip="${esc(`${s.label} · ${opts.periods[j]}: ${opts.fmt(v)}`)}"/>`)
+    })
+  })
+  return frame(W, H, parts.join(''), opts.title)
+}
+
+/**
+ * Bar colours: one per bar, a blue family (biru tua, cyan, indigo, soft blue,
+ * teal). Validated as an adjacent-pair categorical set (CVD ΔE ≥ 11, normal
+ * vision ≥ 15, wrap-around included). Two steps sit under 3:1 on white, so
+ * every bar is also named on the X axis and carries its value on top — colour
+ * is never the only identity. "Other" bars are neutral grey.
+ */
+export const BAR_COLORS = ['#2a5db0', '#3ab4d4', '#5b5fd0', '#7d9ff0', '#10a0a0'] as const
+export const OTHER_COLOR = INVALID_COLOR
+const PILL = '#1b64be'
+const PILL_TEXT = '#ffffff'
+
+export interface Bar { label: string; value: number; color: string; tip: string }
+
+/** Tooltip text for one bar: the name, its total, then its non-zero tier parts. */
+function barTip(name: string, row: Row, series: ChartSeries[], total: number, fmt: (n: number) => string, totalLabel: string): string {
+  const lines = [name, `${totalLabel}: ${fmt(total)}`]
+  for (const s of series) {
+    const v = seriesValue(row, s)
+    if (v) lines.push(`${s.label}: ${fmt(v)}`)
+  }
+  return lines.join('\n')
+}
+
+/**
+ * One bar per category (value = resi of every series), colours in order;
+ * `otherLast` marks the last category as the folded "Other" (grey).
+ */
+export function categoryBars(opts: { names: string[]; rows: Row[]; series: ChartSeries[]; otherLast: boolean; fmt: (n: number) => string; totalLabel: string }): Bar[] {
+  let c = 0
+  return opts.names.map((name, i) => {
+    const row = opts.rows[i] || {}
+    const value = opts.series.reduce((a, s) => a + seriesValue(row, s), 0)
+    const isOther = opts.otherLast && i === opts.names.length - 1
+    const color = isOther ? OTHER_COLOR : BAR_COLORS[c++ % BAR_COLORS.length]
+    return { label: name, value, color, tip: barTip(name, row, opts.series, value, opts.fmt, opts.totalLabel) }
+  })
+}
+
+/** One bar per tier series (the tier colours), from the totals. */
+export function tierBars(opts: { totals: Row; series: ChartSeries[]; fmt: (n: number) => string; pct: (n: number) => string }): Bar[] {
+  const values = opts.series.map((s) => seriesValue(opts.totals, s))
+  const total = values.reduce((a, b) => a + b, 0)
+  return opts.series.map((s, i) => ({ label: s.label, value: values[i], color: s.color, tip: `${s.label}\n${opts.fmt(values[i])}${total ? ` (${opts.pct((100 * values[i]) / total)})` : ''}` }))
+}
+
+/** Up to two lines of at most `max` characters (word wrap, then "…"). */
+export function wrapLabel(text: string, max: number): string[] {
+  const words = String(text).split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let cur = ''
+  for (const w0 of words) {
+    let w = w0
+    while (w.length > max) {
+      if (cur) {
+        lines.push(cur)
+        cur = ''
+      }
+      lines.push(w.slice(0, max))
+      w = w.slice(max)
+    }
+    if (!cur) cur = w
+    else if (cur.length + 1 + w.length <= max) cur += ` ${w}`
+    else {
+      lines.push(cur)
+      cur = w
+    }
+  }
+  if (cur) lines.push(cur)
+  if (lines.length <= 2) return lines
+  const second = lines[1]
+  return [lines[0], `${second.length >= max ? second.slice(0, max - 1) : second}…`]
+}
+
+/** Attribute-safe multi-line text (newline as a character reference). */
+const escTip = (s: string): string => esc(s).replace(/\n/g, '&#10;')
+
+/**
+ * Vertical bars: dashed horizontal grid, Y values in pill badges, one colour
+ * per bar, 4px rounded tops anchored at the baseline, value on top of every
+ * bar and the name (≤ 2 lines) under it. Every bar has a hover text.
+ */
+export function barChartSvg(opts: { title: string; bars: Bar[]; fmt: (n: number) => string; width?: number }): string {
+  const W = opts.width || 960
+  const n = opts.bars.length || 1
+  const { max, step } = niceScale(Math.max(...opts.bars.map((b) => b.value), 0), 5)
+  const ticks: number[] = []
+  for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v)
+  const pillW = Math.max(36, ...ticks.map((v) => opts.fmt(v).length * 6.6 + 16))
+  const left = 16 + pillW + 12
+  const right = W - 16
+  const top = 28
+  const plotH = 280
+  const bottom = top + plotH
+  const H = bottom + 50
+  const yAt = (v: number): number => bottom - (plotH * v) / max
+  const slot = (right - left) / n
+  const barW = Math.min(72, Math.max(8, slot * 0.62))
+  const maxChars = Math.max(4, Math.floor((slot - 6) / 6.2))
+  const parts: string[] = []
+  ticks.forEach((v) => {
+    const y = yAt(v).toFixed(1)
+    // Baseline solid, the other grid lines dashed and recessive.
+    parts.push(v === 0
+      ? `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="#cbd5e1" stroke-width="1"/>`
+      : `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="${GRID}" stroke-width="1" stroke-dasharray="5 4"/>`)
+    const label = opts.fmt(v)
+    const w = label.length * 6.6 + 16
+    parts.push(`<rect x="${(left - 10 - w).toFixed(1)}" y="${(Number(y) - 9).toFixed(1)}" width="${w.toFixed(1)}" height="18" rx="9" fill="${PILL}"/>`)
+    parts.push(`<text x="${(left - 10 - w / 2).toFixed(1)}" y="${(Number(y) + 4).toFixed(1)}" font-size="11" font-weight="600" text-anchor="middle" fill="${PILL_TEXT}">${esc(label)}</text>`)
+  })
+  opts.bars.forEach((b, i) => {
+    const cx = left + slot * (i + 0.5)
+    const x = cx - barW / 2
+    const h = b.value > 0 ? Math.max(2, bottom - yAt(b.value)) : 0
+    const y = bottom - h
+    if (h > 0) {
+      const r = Math.min(4, h, barW / 2)
+      // Rounded top corners only; square at the baseline.
+      const d = `M ${x.toFixed(1)} ${bottom} V ${(y + r).toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + r).toFixed(1)} ${y.toFixed(1)} H ${(x + barW - r).toFixed(1)} Q ${(x + barW).toFixed(1)} ${y.toFixed(1)} ${(x + barW).toFixed(1)} ${(y + r).toFixed(1)} V ${bottom} Z`
+      parts.push(`<path d="${d}" fill="${b.color}" data-tip="${escTip(b.tip)}"/>`)
+    }
+    // A taller transparent hit target (whole slot column) for the hover.
+    parts.push(`<rect x="${(cx - slot / 2 + 1).toFixed(1)}" y="${top}" width="${Math.max(1, slot - 2).toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${escTip(b.tip)}" data-bar="${i}"/>`)
+    parts.push(`<text x="${cx.toFixed(1)}" y="${(y - 6).toFixed(1)}" font-size="11" font-weight="600" text-anchor="middle" fill="${TEXT}">${esc(opts.fmt(b.value))}</text>`)
+    wrapLabel(b.label, maxChars).forEach((line, j) => {
+      parts.push(`<text x="${cx.toFixed(1)}" y="${bottom + 17 + j * 14}" font-size="11" text-anchor="middle" fill="${TEXT_2}">${esc(line)}</text>`)
+    })
+  })
+  return frame(W, H, parts.join(''), opts.title)
+}
+
+/** Donut of the series share of the total, with a legend (value + %). */
+export function pieChartSvg(opts: { title: string; totals: Row; series: ChartSeries[]; fmt: (n: number) => string; pct: (n: number) => string; totalLabel: string; width?: number }): string {
+  const W = opts.width || 960
+  const H = Math.max(300, 60 + opts.series.length * 26)
+  const cx = 170
+  const cy = H / 2
+  const R = 120
+  const r = 72
+  const values = opts.series.map((s) => seriesValue(opts.totals, s))
+  const total = values.reduce((a, b) => a + b, 0)
+  const parts: string[] = []
+  if (total > 0) {
+    let a0 = -Math.PI / 2
+    values.forEach((v, i) => {
+      if (!v) return
+      const s = opts.series[i]
+      const tip = esc(`${s.label}: ${opts.fmt(v)} (${opts.pct((100 * v) / total)})`)
+      if (v >= total) {
+        parts.push(`<circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" fill="none" stroke="${s.color}" stroke-width="${R - r}" data-tip="${tip}"/>`)
+        return
+      }
+      const a1 = a0 + (2 * Math.PI * v) / total
+      const large = a1 - a0 > Math.PI ? 1 : 0
+      const p = (rad: number, a: number): string => `${(cx + rad * Math.cos(a)).toFixed(2)} ${(cy + rad * Math.sin(a)).toFixed(2)}`
+      parts.push(`<path d="M ${p(R, a0)} A ${R} ${R} 0 ${large} 1 ${p(R, a1)} L ${p(r, a1)} A ${r} ${r} 0 ${large} 0 ${p(r, a0)} Z" fill="${s.color}" stroke="${SURFACE}" stroke-width="2" data-tip="${tip}"/>`)
+      a0 = a1
+    })
+  }
+  parts.push(`<text x="${cx}" y="${cy - 2}" font-size="20" font-weight="700" text-anchor="middle" fill="${TEXT}">${esc(opts.fmt(total))}</text>`)
+  parts.push(`<text x="${cx}" y="${cy + 18}" font-size="11" text-anchor="middle" fill="${TEXT_2}">${esc(opts.totalLabel)}</text>`)
+  const lx = cx + R + 60
+  const ly = cy - (opts.series.length * 26) / 2 + 13
+  opts.series.forEach((s, i) => {
+    const y = ly + i * 26
+    const v = values[i]
+    parts.push(`<rect x="${lx}" y="${y - 10}" width="12" height="12" rx="3" fill="${s.color}"/>`)
+    parts.push(`<text x="${lx + 20}" y="${y + 1}" font-size="13" fill="${TEXT}">${esc(s.label)}</text>`)
+    parts.push(`<text x="${W - 24}" y="${y + 1}" font-size="13" text-anchor="end" fill="${TEXT_2}">${esc(`${opts.fmt(v)} · ${total ? opts.pct((100 * v) / total) : '—'}`)}</text>`)
+  })
+  return frame(W, H, parts.join(''), opts.title)
+}
+
+/** Intrinsic size of a built SVG (for rasterizing at its aspect ratio). */
+export function svgSize(svg: string): { width: number; height: number } {
+  const m = /viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/.exec(svg)
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 960, height: 400 }
+}

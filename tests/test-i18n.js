@@ -136,6 +136,8 @@ test("untranslated (identical) values are only product names / technical terms",
     "Detail", "Bank", "Kabupaten / Kota",
     // Hold Pembayaran: status label and category used as-is by Finance.
     "HOLD", "Fraud",
+    // Volume & Tier Analyzer: LPB / tier terms used as-is in both languages.
+    "Pivot", "COD", "Partner", "Stage",
   ]);
   const same = Object.keys(enLeaves).filter((k) => enLeaves[k] === idLeaves[k] && !ALLOWED.has(enLeaves[k]));
   assert.deepStrictEqual(same, [], `identical values need translation or an ALLOWED entry: ${same.join(", ")}`);

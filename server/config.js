@@ -97,6 +97,22 @@ const config = {
     jneService: String(env.LOADER_JNE_SERVICE || "REG").trim() || "REG",
   },
 
+  // --- Volume, Tier & Custom Data Analyzer (server/volume) ---------------------
+  // LPB files are streamed to a temp file, parsed by a forked worker (heap capped)
+  // one job at a time by default, and deleted when the job ends. Only aggregates
+  // are stored; the browser never receives raw rows.
+  volume: {
+    maxUploadMb: int(env.VOLUME_MAX_UPLOAD_MB, 250), // one LPB .xlsx / .csv
+    concurrency: Math.max(1, int(env.VOLUME_CONCURRENCY, 1)),
+    queueMax: Math.max(1, int(env.VOLUME_QUEUE_MAX, 10)), // waiting jobs (all users)
+    workerHeapMb: int(env.VOLUME_WORKER_HEAP_MB, 768),
+    jobTimeoutMin: int(env.VOLUME_JOB_TIMEOUT_MIN, 30),
+    maxGroups: int(env.VOLUME_MAX_GROUPS, 250000), // distinct combinations per month
+    exportMaxRows: int(env.VOLUME_EXPORT_MAX_ROWS, 50000), // aggregated rows per export (.xlsx is built in memory)
+    pdfMaxRows: int(env.VOLUME_PDF_MAX_ROWS, 1000), // table rows in the .pdf report
+    tmpDir: env.VOLUME_TMP_DIR ? path.resolve(env.VOLUME_TMP_DIR) : path.join(require("os").tmpdir(), "axcore-volume"),
+  },
+
   // --- Scan resi 3PL: recorded cabang voices ----------------------------------
   // One audio file per cabang (kartini.mp3, subang-barat.wav, …), read on every
   // request — drop a file in, no rebuild / restart. See sounds/cabang/README.md.
