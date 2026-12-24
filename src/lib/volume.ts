@@ -90,6 +90,8 @@ export const isAdditive = (m: ChartMetric): boolean => m !== 'avg_berat'
  */
 export type ChartType = 'trend' | 'compare' | 'bar' | 'donut' | 'combo' | 'topn' | 'mix' | 'cross' | 'histogram' | 'wilayah'
 export const CHART_TYPES: ChartType[] = ['trend', 'compare', 'bar', 'donut', 'combo', 'topn', 'mix', 'cross', 'histogram', 'wilayah']
+/** Charts shown on a fresh start (gate / new scope): the monthly trend only; a preset or saved preset may choose more. */
+export const DEFAULT_CHARTS: ChartType[] = ['trend']
 /** Many-valued fields: their Top-N (horizontal bars) is the relevant view. */
 export const HIGH_CARDINALITY = ['tujuan_kecamatan', 'gerai_manifest', 'gerai_terakhir', 'zona', 'partner', 'tujuan_kota', 'asal_kota', 'last_status', 'final_status', 'layanan']
 

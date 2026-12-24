@@ -169,9 +169,24 @@ async function main() {
     await waitFor(`!document.querySelector('[data-testid="volume-gate-start"]').disabled`, 'gate valid')
     await shot('gate')
     await ev(`document.querySelector('[data-testid="volume-gate-start"]').click()`)
-    await waitFor(`!document.querySelector('[data-testid="volume-gate"]') && !!document.querySelector('[data-testid="volume-pivot"]')`, 'analysis shown')
-    await idle()
-    assert(calcRequests.filter((x) => x === 'summary').length === 1 && calcRequests.filter((x) => x === 'chart').length === 1, `one pivot + one chart request: ${calcRequests}`)
+    // Tampilkan analisis: a fresh draft that waits for the metrics — nothing calculated yet.
+    await waitFor(`!document.querySelector('[data-testid="volume-gate"]') && !!document.querySelector('[data-testid="volume-await-apply"]')`, 'analysis page waiting for Terapkan')
+    await noCalcSince(0, 'Tampilkan analisis')
+    assert(!(await ev(`!!document.querySelector('[data-testid="volume-pivot"], [data-testid="volume-charts"], [data-testid="volume-export-xlsx"]')`)), 'no pivot / chart / export before Terapkan')
+    assert((await ev(`[...document.querySelectorAll('[data-chart-toggle]')].filter((c) => c.checked).map((c) => c.dataset.chartToggle).join(',')`)) === 'trend', 'default charts: Tren bulanan only')
+    assert((await ev(`[...document.querySelectorAll('[data-testid="volume-metrics-tiers"] input, [data-testid="volume-metrics"] input')].filter((c) => c.checked).length`)) === 0 && await ev(`!!document.querySelector('[data-testid="volume-metrics-empty-hint"]')`), 'no metric chosen yet (hint shown)')
+    assert(await ev(`!!document.querySelector('[data-testid="volume-not-calculated"]') && !document.querySelector('[data-testid="volume-applied-state"]')`), 'apply bar: "Belum dihitung", not "Hasil sesuai"')
+    await shot('await-apply')
+    // Terapkan without a metric: validation, no request.
+    await ev(`document.querySelector('[data-testid="volume-apply"]').click()`)
+    await waitFor(`/Pilih minimal satu metrik/.test(document.querySelector('[data-testid="volume-metrics-required"]')?.innerText || '')`, 'metric required message')
+    await noCalcSince(0, 'Terapkan without a metric')
+    await ev(`document.querySelector('[data-metric="tiers"]').click()`)
+    await ev(`document.querySelector('[data-metric="grand_total"]').click()`)
+    await waitFor(`!document.querySelector('[data-testid="volume-metrics-required"]')`, 'message gone once a metric is chosen')
+    await apply()
+    assert(calcRequests.filter((x) => x === 'summary').length === 1 && calcRequests.filter((x) => x === 'chart').length === 1, `one pivot + one chart request after Terapkan: ${calcRequests}`)
+    assert(await ev(`!!document.querySelector('[data-testid="volume-pivot"]') && !document.querySelector('[data-testid="volume-await-apply"]')`), 'analysis shown')
     // The draft stays staged after the gate.
     const before = calcRequests.length
     await type('[data-testid="volume-from"]', '2026-10')
@@ -215,6 +230,14 @@ async function main() {
 
   await test('chart matrix (Periode + tiers): trend (hover text), bar per tier, donut (tier share), Tier Mix; the rest hidden with a reason', async () => {
     const C = (type) => `[data-testid="volume-chart"][data-chart="${type}"]`
+    assert((await ev(`[...document.querySelectorAll('[data-testid="volume-chart-block"]')].map((b) => b.dataset.chart).join(',')`)) === 'trend', 'default: the trend only')
+    // Tick Batang, Donut, Top-N, Tier Mix: a charts-only Terapkan (no request).
+    const n = calcRequests.length
+    for (const c of ['bar', 'donut', 'topn', 'mix']) await ev(`document.querySelector('[data-chart-toggle="${c}"]').click()`)
+    await waitFor(`!document.querySelector('[data-testid="volume-apply"]').disabled`, 'Terapkan enabled')
+    await ev(`document.querySelector('[data-testid="volume-apply"]').click()`)
+    await waitFor(`!document.querySelector('[data-testid="volume-dirty-badge"]')`, 'charts applied')
+    await noCalcSince(n, 'charts-only Terapkan')
     await waitFor(`(document.querySelector('${C('trend')} svg circle[data-tip]')?.getAttribute('data-tip') || '').startsWith('1-2 KG')`, 'trend chart with the new tiers')
     const types = await ev(`[...document.querySelectorAll('[data-testid="volume-chart-block"]')].map((b) => b.dataset.chart).join(',')`)
     assert(types === 'trend,bar,donut,mix', `visible blocks: ${types}`)
@@ -227,7 +250,7 @@ async function main() {
     assert(await ev(`!!document.querySelector('${C('bar')} svg line[stroke-dasharray]')`), 'dashed grid')
     assert((await ev(`document.querySelectorAll('${C('mix')} svg [data-tip]').length`)) >= 4, 'Tier Mix: one segment per non-empty bucket')
     const hidden = await ev(`document.querySelector('[data-testid="volume-chart-hidden"]')?.innerText || ''`)
-    assert(/Top-N/.test(hidden) && /Combo/.test(hidden), `hidden charts name a reason: ${hidden}`)
+    assert(/Top-N/.test(hidden) && !/Combo/.test(hidden), `a ticked chart that cannot be drawn names its reason (unticked ones are not listed): ${hidden}`)
     await shot('charts')
   })
 

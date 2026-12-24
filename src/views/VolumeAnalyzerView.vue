@@ -66,6 +66,7 @@ import {
   variantFor,
   isAdditive,
   CHART_TYPES,
+  DEFAULT_CHARTS,
   MAX_GROUP_BY,
   type ChartMetric,
   type ChartType,
@@ -166,8 +167,8 @@ const periodTo = ref(thisMonth)
 const groupBy = ref<string[]>(['period'])
 const metrics = ref<string[]>([])
 const filters = ref<Record<string, string[]>>({})
-/** Charts shown (draft, like the fields / metrics; a preset fills it). Default: every chart available for the selection. */
-const charts = ref<ChartType[]>([...CHART_TYPES])
+/** Charts shown (draft, like the fields / metrics; a preset fills it). Default: the monthly trend only. */
+const charts = ref<ChartType[]>([...DEFAULT_CHARTS])
 const sort = ref('')
 const dir = ref<'asc' | 'desc' | ''>('')
 const page = ref(1)
@@ -183,6 +184,13 @@ const rangeProblem = computed(() => periodRangeProblem(periodFrom.value, periodT
 
 const GATE_KEY = 'axcore.volume.gate'
 const started = ref(false)
+/**
+ * The first Terapkan & Hitung after the gate: until then nothing metric-based is
+ * calculated (no pivot, chart or export) — the page waits for the metrics.
+ */
+const hasApplied = ref(false)
+/** Terapkan pressed without a metric: the validation message under the apply bar. */
+const metricsMissing = ref(false)
 /** '' = not chosen yet, 'all' = every wilayah, else a wilayah id. */
 const gateWilayah = ref('')
 const gateFrom = ref(addMonths(thisMonth, -2))
@@ -205,7 +213,12 @@ function readGate(): void {
     /* no saved choice */
   }
 }
-/** Tampilkan Analisis: the gate choice becomes the draft AND the applied config, then everything loads once. */
+/**
+ * Tampilkan Analisis: the gate choice becomes the scope of a FRESH draft (no
+ * metric, Periode, charts = Tren bulanan only — nothing left over) and the page
+ * waits for the metrics + Terapkan & Hitung. Only the stored monthly breakdown
+ * is read; no pivot / chart is calculated here.
+ */
 async function startAnalysis(): Promise<void> {
   if (gateProblem.value || !options.value || scopeMissing.value) return
   wilayahId.value = locked.value ? options.value.scope.wilayahId || null : gateWilayah.value === 'all' ? null : Number(gateWilayah.value)
@@ -216,12 +229,21 @@ async function startAnalysis(): Promise<void> {
   } catch {
     /* storage off */
   }
+  groupBy.value = ['period']
+  metrics.value = []
+  filters.value = {}
+  charts.value = [...DEFAULT_CHARTS]
+  draftPreset.value = null
+  chartMetricPick.value = null
+  metricsMissing.value = false
+  hasApplied.value = false
+  result.value = null
+  chartData.value = null
   applied.value = snapshotDraft()
   started.value = true
   page.value = 1
   snapPage.value = 1
-  markPending('apply')
-  await Promise.all([loadPivot(), loadChart(), loadSnapshots()])
+  await loadSnapshots()
 }
 
 // ---------------------------------------------------------------------------
@@ -271,7 +293,8 @@ function sameConfig(a: AnalysisConfig, b: AnalysisConfig): boolean {
   return norm(a) === norm(b)
 }
 const draftDirty = computed(() => !sameConfig(snapshotDraft(), applied.value))
-const canApply = computed(() => Boolean(options.value) && !scopeMissing.value && !rangeProblem.value && metrics.value.length > 0)
+// No metric is not a disabled button: pressing it explains what is missing (metricsMissing).
+const canApply = computed(() => Boolean(options.value) && !scopeMissing.value && !rangeProblem.value)
 /**
  * Terapkan is blocked while the SAME config is still calculating (no double
  * request) and during a tier save. A changed draft may be applied while an
@@ -335,7 +358,7 @@ function groupLabel(e: Extract<PivotEntry, { type: 'group' }>): string {
 /** Order numbers of the chosen "Kelompokkan per" chips (the hierarchy of the table + export). */
 const draftGroupOrder = computed(() => orderGroupBy(groupBy.value))
 const draftTree = computed(() => treeGrouped(draftGroupOrder.value))
-const appliedRunnable = (): boolean => started.value && Boolean(options.value) && !scopeMissing.value && !periodRangeProblem(applied.value.periodFrom, applied.value.periodTo) && applied.value.metrics.length > 0
+const appliedRunnable = (): boolean => started.value && hasApplied.value && Boolean(options.value) && !scopeMissing.value && !periodRangeProblem(applied.value.periodFrom, applied.value.periodTo) && applied.value.metrics.length > 0
 
 function formatMetric(key: string, v: unknown): string {
   if (v === null || v === undefined || v === '') return '—'
@@ -437,10 +460,15 @@ const activeFilters = computed(() => Object.entries(filters.value).filter(([, v]
 /** Terapkan & Hitung: the draft becomes the applied config; pivot + charts (+ overview when the wilayah changed) in one go. */
 async function applyDraft(): Promise<void> {
   if (!applyEnabled.value) return
+  if (!metrics.value.length) {
+    metricsMissing.value = true
+    return
+  }
+  metricsMissing.value = false
   const a = applied.value
   const next = snapshotDraft()
   // Only the shown charts changed: the data on screen already has them — nothing to recalculate.
-  if (sameConfig({ ...next, charts: a.charts }, a)) {
+  if (hasApplied.value && sameConfig({ ...next, charts: a.charts }, a)) {
     applied.value = next
     return
   }
@@ -449,6 +477,7 @@ async function applyDraft(): Promise<void> {
   markPending('apply')
   const scopeChanged = a.wilayahId !== wilayahId.value || a.periodFrom !== periodFrom.value || a.periodTo !== periodTo.value
   applied.value = snapshotDraft()
+  hasApplied.value = true
   page.value = 1
   if (sort.value && !columns.value.includes(sort.value)) {
     sort.value = ''
@@ -484,7 +513,7 @@ const draftPreset = ref<string | null>(null)
 function applyPreset(p: { groupBy: string[]; metrics: string[]; filters?: Record<string, string[]>; charts?: ChartType[] }, key: string): void {
   draftPreset.value = key
   // Everything is replaced (no leftover fields / metrics / charts of the previous choice).
-  charts.value = p.charts ? CHART_TYPES.filter((c) => (p.charts as ChartType[]).includes(c)) : [...CHART_TYPES]
+  charts.value = p.charts ? CHART_TYPES.filter((c) => (p.charts as ChartType[]).includes(c)) : [...DEFAULT_CHARTS]
   groupBy.value = p.groupBy.filter((k) => groupKeys.value.includes(k)).slice(0, MAX_GROUP_BY)
   const wanted = expandMetrics(p.metrics, tiers.value)
   const known = metricOrder.value.filter((k) => wanted.includes(k))
@@ -578,7 +607,7 @@ const saveTiersAction = useAsyncAction(async (): Promise<void> => {
       const keep = list.filter((k) => metricOrder.value.includes(k))
       const next = all ? [...keep, ...tierMetrics.value] : keep
       const out = metricOrder.value.filter((k) => next.includes(k))
-      return out.length ? out : [...opts.defaultMetrics]
+      return out.length || !list.length ? out : [...opts.defaultMetrics] // no metric chosen yet stays empty
     }
     metrics.value = remap(metrics.value, hadAll)
     applied.value = { ...applied.value, metrics: remap(applied.value.metrics, appliedHadAll) }
@@ -1566,6 +1595,7 @@ const jobStatusLabel = (s: string): string => t(`volume.jobStatus.${s}` as Messa
         </div>
         <div class="space-y-2">
           <p class="label">{{ t('volume.metricsLabel') }}</p>
+          <p v-if="!metrics.length" class="text-xs font-semibold text-amber-800" data-testid="volume-metrics-empty-hint">{{ t('volume.metricsChooseHint') }}</p>
           <div class="flex flex-wrap items-center gap-2" data-testid="volume-metrics-tiers">
             <span class="text-xs font-semibold text-slate-500">{{ t('volume.metricsTiers') }}:</span>
             <label class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold" :class="allTiersOn ? 'border-emerald-400 bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-700'">
@@ -1652,13 +1682,19 @@ const jobStatusLabel = (s: string): string => t(`volume.jobStatus.${s}` as Messa
       <div class="sticky bottom-3 z-30" data-testid="volume-apply-bar">
         <div class="flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 shadow-lg" :class="draftDirty ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'">
           <div class="min-w-[14rem] flex-1">
-            <span v-if="draftDirty" class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900" data-testid="volume-dirty-badge">
+            <span v-if="!hasApplied" class="inline-flex items-center gap-1.5 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-900" data-testid="volume-not-calculated">
+              <AlertCircle :size="13" /> {{ t('volume.notCalculatedBadge') }}
+            </span>
+            <span v-else-if="draftDirty" class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900" data-testid="volume-dirty-badge">
               <AlertCircle :size="13" /> {{ t('volume.dirtyBadge') }}
             </span>
             <span v-else class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700" data-testid="volume-applied-state">
               <CheckCircle2 :size="13" /> {{ t('volume.appliedState') }}
             </span>
             <p class="mt-0.5 text-xs text-slate-600">{{ t('volume.applyHint') }}</p>
+            <p v-if="metricsMissing && !metrics.length" class="mt-1 inline-flex items-center gap-1.5 rounded-md bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700" role="alert" data-testid="volume-metrics-required">
+              <AlertCircle :size="13" /> {{ t('volume.metricsRequired') }}
+            </p>
           </div>
           <button type="button" class="btn btn-secondary" :disabled="!draftDirty" data-testid="volume-discard" @click="discardDraft">
             <Undo2 :size="16" /> {{ t('volume.discardDraft') }}
@@ -1676,8 +1712,15 @@ const jobStatusLabel = (s: string): string => t(`volume.jobStatus.${s}` as Messa
         </div>
       </div>
 
+      <!-- Before the first Terapkan & Hitung: nothing is calculated, the page waits for the metrics -->
+      <section v-if="!hasApplied" class="card border-2 border-dashed border-brand-200 px-5 py-8 text-center" data-testid="volume-await-apply">
+        <Calculator :size="28" class="mx-auto text-brand-500" />
+        <h2 class="mt-2 text-base font-bold text-slate-900">{{ t('volume.awaitApplyTitle') }}</h2>
+        <p class="mx-auto mt-1 max-w-xl text-sm text-slate-600">{{ t('volume.awaitApplyHint') }}</p>
+      </section>
+
       <!-- Charts: every shown chart type of the applied selection (chartMatrix) -->
-      <section class="card overflow-hidden" data-testid="volume-charts">
+      <section v-if="hasApplied" class="card overflow-hidden" data-testid="volume-charts">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
           <div>
             <h2 class="text-base font-bold text-slate-900">{{ t('volume.chartsTitle') }}</h2>
@@ -1789,7 +1832,7 @@ const jobStatusLabel = (s: string): string => t(`volume.jobStatus.${s}` as Messa
       </section>
 
       <!-- Pivot result -->
-      <section class="card overflow-hidden" data-testid="volume-pivot">
+      <section v-if="hasApplied" class="card overflow-hidden" data-testid="volume-pivot">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
           <div>
             <h2 class="text-base font-bold text-slate-900">{{ t('volume.pivotTitle') }}</h2>

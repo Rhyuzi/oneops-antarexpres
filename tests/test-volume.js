@@ -911,6 +911,24 @@ async function main() {
     const p = R.BUILTIN_PRESETS.find((x) => x.key === key);
     return { wilayahId: null, groupBy: p.groupBy, metrics: V.expandMetrics(p.metrics, TIERS2), charts: p.charts, ...extra };
   };
+  await test("Tampilkan analisis calculates nothing metric-based: the gate only sets the scope of a fresh draft (no metric, Tren bulanan)", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "src/views/VolumeAnalyzerView.vue"), "utf8");
+    const body = src.slice(src.indexOf("async function startAnalysis"), src.indexOf("\n}\n", src.indexOf("async function startAnalysis")));
+    assert.ok(body.length > 100 && !/loadPivot|loadChart|exportAction/.test(body), "no pivot / chart / export on the gate");
+    assert.ok(/metrics\.value = \[\]/.test(body) && /charts\.value = \[\.\.\.DEFAULT_CHARTS\]/.test(body) && /hasApplied\.value = false/.test(body), "fresh draft: no metric, default charts, not applied");
+    assert.ok(/started\.value && hasApplied\.value/.test(src), "pivot / chart loads wait for the first Terapkan");
+    assert.ok(/if \(!metrics\.value\.length\) \{\s*metricsMissing\.value = true\s*return/.test(src), "Terapkan without a metric: validation, no request");
+  });
+
+  await test("default 'Diagram ditampilkan' = Tren bulanan only (page, matrix and .xlsx export list)", () => {
+    assert.deepStrictEqual(V.DEFAULT_CHARTS, ["trend"]);
+    const cfg = { wilayahId: null, groupBy: ["period"], metrics: V.expandMetrics(["tiers", "grand_total"], TIERS2), charts: V.DEFAULT_CHARTS };
+    const m = V.chartMatrix(cfg);
+    assert.deepStrictEqual([m.visible, m.hidden], [["trend"], []], "only the trend, nothing hidden (the others are not chosen)");
+    assert.deepStrictEqual(V.exportChartList(m, "tiers", ["Garut", "Subang"], "xlsx").map((c) => `${c.type}:${c.metric}`), ["trend:tiers", "trend:grand_total"], "the export draws only the ticked charts (no per-wilayah sheet)");
+    assert.deepStrictEqual(V.chartMatrix({ ...cfg, wilayahId: 3, groupBy: ["zona"] }).hidden.map((h) => h.type), ["trend"], "trend without Periode: hidden with the reason, nothing else shown");
+  });
+
   await test("LPB metric → chart matrix per preset: Tier per bulan, Tier per kota tujuan, Volume per gerai, SLA per zona, Sebaran berat", () => {
     const monthly = V.chartMatrix(presetCfg("tier_monthly"));
     assert.deepStrictEqual(monthly.metrics, ["tiers", "grand_total"]);
